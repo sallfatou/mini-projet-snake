@@ -1,0 +1,18 @@
+# Build artifacts
+snake.exe
+*.o
+*.obj
+*.a
+
+# Raylib build outputs
+third_party/raylib/src/*.o
+third_party/raylib/src/*.obj
+third_party/raylib/src/*.a
+third_party/raylib/src/*.dll
+
+# IDE / OS files
+.vscode/
+*.user
+*.log
+Thumbs.db
+.DS_Store
