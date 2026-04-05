@@ -1,62 +1,72 @@
-# Soutenance - Mini projet Snake (C + Raylib)
+# Soutenance Guide - Snake Arena (C + Raylib)
 
-## Plan oral (3 a 5 minutes)
+## Oral Plan (3 to 5 minutes)
 
-1. Probleme choisi
-- Jeu Snake desktop en C
-- Objectif: jeu fluide, stable et lisible
+1. Project goal
+- Desktop Snake game in C11
+- Showcase low-level control, real-time rendering, and clean architecture
 
-2. Architecture du code
-- `main.c`: boucle Raylib (input, update, draw)
-- `snake.h`: structures et API du jeu
-- `snake.c`: logique complete du gameplay
+2. Technical architecture
+- main.c: lifecycle and game loop
+- snake.h: shared data model
+- snake.c: states, gameplay systems, rendering, AI, JSON persistence
 
-3. Fonctionnalites implementees
-- Deplacement sur grille (fleches/WASD)
-- Collision mur et auto-collision
-- Nourriture aleatoire
-- Score et acceleration progressive
-- Ecran game over et restart (`R`)
+3. Implemented functionality
+- Main menu + player setup
+- Solo mode
+- Local PvP mode
+- PvAI mode with simple decision logic
+- Score and level progression
+- Pause, replay, and end screen summary
+- JSON player name storage
+- Realistic snake avatar rendering (external texture or procedural fallback)
 
-4. Qualite technique
-- Decoupage en fonctions (pas de tout-en-main)
-- Compilation avec `-Wall -Wextra -pedantic`
-- Build automatise avec `build.ps1`
+4. Code quality and safety
+- C11 with strict warning flags
+- Modular functions, no giant main()
+- Controlled resource lifecycle (texture load/unload)
+- No unbounded memory usage in gameplay structures
 
-5. Difficultes et solutions
-- Configuration toolchain Windows
-- Build Raylib local et portable dans le projet
+5. Challenges and solutions
+- Managing multiplayer collision rules
+- Designing a safe and lightweight JSON parser/writer in C
+- Balancing AI without making it unfair
 
-## Script video demo (2 a 4 minutes)
+## Demo Video Script (2 to 4 minutes)
 
 1. Intro (15s)
-- Nom du projet, equipe, techno: C + Raylib
+- Team, project title, technologies
 
-2. Lancement (20s)
-- Montrer `./build.ps1`
-- Montrer execution `./snake.exe`
+2. Build and launch (20s)
+- Show ./build.ps1
+- Show ./snake.exe startup
 
-3. Gameplay (1m30)
-- Deplacement
-- Manger nourriture
-- Score qui augmente
-- Vitesse qui augmente
-- Collision -> game over -> restart
+3. Main menu and setup (30s)
+- Choose a mode
+- Select or create player names
+- Mention players.json persistence
 
-4. Code rapide (45s)
-- Montrer `GameUpdate` pour collisions/croissance
-- Montrer `GameDraw` pour rendu
+4. Gameplay showcase (90s)
+- Solo: eat food, show level increase and speed ramp
+- PvP: both players moving, collision outcome, winner display
+- PvAI: AI behavior and match result
 
-5. Conclusion (20s)
-- Ce qui marche
-- Axes d'amelioration (menu, son, high score)
+5. Code walkthrough (45s)
+- Show state management flow
+- Show collision and level update logic
+- Show JSON read/write functions
 
-## Checklist finale avant rendu
+6. Closing (20s)
+- What is complete
+- What could be improved later
 
-- [ ] Build reussi sur machine du groupe
-- [ ] Aucune erreur de compilation
-- [ ] README a jour
-- [ ] Repository GitHub avec collaborateurs
-- [ ] Commits clairs
-- [ ] Video demo enregistree
-- [ ] Presentation orale repetee
+## Final Checklist Before Submission
+
+- [ ] Game builds successfully on team machine
+- [ ] Solo, PvP, and PvAI all run without crash
+- [ ] Level progression and score display verified
+- [ ] players.json creation and load tested
+- [ ] README updated and accurate
+- [ ] GitHub repository contains team collaboration history
+- [ ] Demo video recorded
+- [ ] Oral pitch rehearsed

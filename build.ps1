@@ -81,7 +81,7 @@ try {
         $cflags += "-g"
     }
 
-    & $cc @cflags -I "$raylibSrc" main.c snake.c "$raylibLib" -lopengl32 -lgdi32 -lwinmm -o snake.exe
+    & $cc @cflags -I "$raylibSrc" main.c snake.c "$raylibLib" -lopengl32 -lgdi32 -lwinmm -lm -o snake.exe
     if ($LASTEXITCODE -ne 0) {
         throw "Compilation du jeu echouee"
     }

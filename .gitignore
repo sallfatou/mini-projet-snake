@@ -3,6 +3,8 @@ snake.exe
 *.o
 *.obj
 *.a
+players.json
+players.json.tmp
 
 # Raylib build outputs
 third_party/raylib/src/*.o
