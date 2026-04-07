@@ -2137,6 +2137,8 @@ static void DrawPauseOverlay(void) {
 static void DrawGameOverOverlay(const GameState *game) {
     const MatchState *match = &game->match;
     Rectangle overlay = {(float)(WINDOW_WIDTH / 2 - 330), (float)(WINDOW_HEIGHT / 2 - 170), 660.0f, 340.0f};
+    Rectangle replayButton = {(float)(overlay.x + 28.0f), (float)(overlay.y + 252.0f), 292.0f, 56.0f};
+    Rectangle menuButton = {(float)(overlay.x + 340.0f), (float)(overlay.y + 252.0f), 292.0f, 56.0f};
     char headline[96];
 
     if (match->mode == MODE_SOLO) {
@@ -2166,8 +2168,21 @@ static void DrawGameOverOverlay(const GameState *game) {
         DrawText(TextFormat("%s: %d", match->snakes[1].name, match->snakes[1].score), (int)(overlay.x + 32.0f), (int)(overlay.y + 208.0f), 30, Fade((Color){230, 188, 141, 255}, 0.95f));
     }
 
-    DrawText("Press R or Enter to replay", (int)(overlay.x + 32.0f), (int)(overlay.y + 262.0f), 28, Fade(RAYWHITE, 0.92f));
-    DrawText("Press M to return to menu", (int)(overlay.x + 352.0f), (int)(overlay.y + 262.0f), 28, Fade(RAYWHITE, 0.92f));
+    DrawRectangleRounded(replayButton, 0.18f, 8, Fade((Color){18, 76, 36, 255}, 0.96f));
+    DrawRectangleLinesEx(replayButton, 2.0f, Fade((Color){199, 240, 178, 255}, 0.98f));
+    DrawText("R or Enter: Replay",
+             (int)(replayButton.x + replayButton.width / 2.0f - (float)MeasureText("R or Enter: Replay", 27) / 2.0f),
+             (int)(replayButton.y + 14.0f),
+             27,
+             RAYWHITE);
+
+    DrawRectangleRounded(menuButton, 0.18f, 8, Fade((Color){45, 57, 76, 255}, 0.96f));
+    DrawRectangleLinesEx(menuButton, 2.0f, Fade((Color){198, 221, 247, 255}, 0.98f));
+    DrawText("M or Esc: Menu",
+             (int)(menuButton.x + menuButton.width / 2.0f - (float)MeasureText("M or Esc: Menu", 27) / 2.0f),
+             (int)(menuButton.y + 14.0f),
+             27,
+             RAYWHITE);
 }
 
 void GameInit(GameState *game) {
