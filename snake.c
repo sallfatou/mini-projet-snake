@@ -19,6 +19,9 @@
 
 #define SAVE_FILE_PATH "players.json"
 #define SAVE_FILE_TMP "players.json.tmp"
+#define LEADERBOARD_FILE_PATH "leaderboard_local.txt"
+#define LEADERBOARD_FILE_TMP "leaderboard_local.tmp"
+#define LEADERBOARD_MAX_ENTRIES 5
 
 #define LEVEL_STEP_SCORE 60
 #define LEVEL_MAX 10
@@ -27,6 +30,23 @@
 #define MIN_TICK_DURATION 0.055f
 #define PVP_ROUND_LIMIT_SECONDS 180.0f
 
+#define NORMAL_FOOD_SCORE 10
+#define GOLDEN_FOOD_SCORE 25
+#define GOLDEN_FOOD_CHANCE_PERCENT 16
+#define GOLDEN_FOOD_MIN_LEVEL 2
+#define GOLDEN_FOOD_LIFETIME_SECONDS 8.0f
+#define DANGER_FOOD_CHANCE_PERCENT 36
+#define DANGER_FOOD_MIN_LEVEL 2
+#define FRUIT_NEAR_SNAKE_CHANCE_PERCENT 65
+#define FRUIT_NEAR_SNAKE_MIN_DISTANCE 2
+#define FRUIT_NEAR_SNAKE_MAX_DISTANCE 9
+#define LEVEL_THEME_COUNT 6
+#define COMBO_WINDOW_SECONDS 4.25f
+#define COMBO_BONUS_STEP 4
+#define COMBO_BONUS_MAX 24
+#define MATCH_INTRO_COUNTDOWN_SECONDS 3.0f
+#define MATCH_INTRO_GO_SECONDS 1.05f
+
 #define MENU_ITEM_COUNT 4
 #define SETUP_VISIBLE_NAMES 10
 #define OBSTACLE_SPAWN_SAFE_MARGIN 2
@@ -34,6 +54,69 @@
 static const char *kModeNames[MODE_COUNT] = {"Solo", "PvP", "PvAI"};
 static const char *kAiDifficultyNames[AI_COUNT] = {"Easy", "Normal", "Hard"};
 static const char *kMenuItems[MENU_ITEM_COUNT] = {"Start Solo", "Start PvP", "Start PvAI", "Quit"};
+static const char *kFruitNames[FRUIT_COUNT] = {"Apple", "Orange", "Grape", "Kiwi"};
+static const char *kCreatorName = "Fatoumata Sall";
+static const char *kCreatorSignature = "Cree par Fatoumata Sall";
+static const char *kThemeNames[LEVEL_THEME_COUNT] = {
+    "Jungle Fatou",
+    "Neon Queen",
+    "Royal Emerald",
+    "Fatoumata",
+    "Sall",
+    "Fatou Sall"
+};
+static const char *kStartWords[] = {
+    "GO QUEEN!",
+    "FATOU FIRE!",
+    "SALL ENERGY!",
+    "ROYAL START!",
+    "SERPENT MODE!"
+};
+static const char *kEncouragementLines[] = {
+    "Fatoumata Sall: bravo %s! %s t apporte de la force.",
+    "Fatoumata Sall: excellent %s! Continue, tu montes.",
+    "Fatoumata Sall: super %s! Ton rythme est top.",
+    "Fatoumata Sall: bien joue %s! Tu geres ce serpent.",
+    "Fatoumata Sall: avance %s! %s te booste.",
+    "Fatoumata Sall: magnifique %s! La victoire arrive."
+};
+static const Color kFruitColors[FRUIT_COUNT] = {
+    {220, 74, 74, 255},
+    {238, 146, 46, 255},
+    {164, 103, 208, 255},
+    {118, 196, 94, 255}
+};
+static const Color kSnakeBodyThemes[LEVEL_THEME_COUNT][2] = {
+    {{116, 184, 90, 255}, {190, 143, 88, 255}},
+    {{56, 230, 214, 255}, {246, 93, 177, 255}},
+    {{45, 132, 103, 255}, {186, 152, 66, 255}},
+    {{219, 118, 166, 255}, {255, 173, 95, 255}},
+    {{74, 166, 238, 255}, {137, 219, 159, 255}},
+    {{108, 116, 232, 255}, {247, 144, 206, 255}}
+};
+static const Color kSnakeHeadThemes[LEVEL_THEME_COUNT][2] = {
+    {{170, 222, 132, 255}, {235, 190, 137, 255}},
+    {{140, 250, 236, 255}, {255, 152, 208, 255}},
+    {{89, 194, 151, 255}, {245, 216, 120, 255}},
+    {{245, 166, 206, 255}, {255, 206, 144, 255}},
+    {{116, 199, 255, 255}, {179, 239, 196, 255}},
+    {{146, 157, 246, 255}, {255, 183, 226, 255}}
+};
+
+typedef struct {
+    char name[MAX_NAME_LENGTH + 1];
+    int score;
+    int level;
+    int combo;
+    int fruits;
+    float elapsedSeconds;
+    GameMode mode;
+} LeaderboardEntry;
+
+static Font gUiFont;
+static bool gUiFontLoaded = false;
+static LeaderboardEntry gLeaderboard[LEADERBOARD_MAX_ENTRIES];
+static int gLeaderboardCount = 0;
 
 static float ClampFloat(float value, float minValue, float maxValue) {
     if (value < minValue) {
@@ -118,6 +201,143 @@ static void CopyText(char *destination, size_t destinationSize, const char *sour
     }
     snprintf(destination, destinationSize, "%s", source);
     destination[destinationSize - 1] = '\0';
+}
+
+static void FitTextWithEllipsis(char *destination,
+                                size_t destinationSize,
+                                const char *source,
+                                int fontSize,
+                                int maxWidth) {
+    size_t length;
+
+    if (destinationSize == 0) {
+        return;
+    }
+
+    destination[0] = '\0';
+
+    if (source == NULL || maxWidth <= 0) {
+        return;
+    }
+
+    CopyText(destination, destinationSize, source);
+    if (MeasureText(destination, fontSize) <= maxWidth) {
+        return;
+    }
+
+    if (MeasureText("...", fontSize) > maxWidth) {
+        destination[0] = '\0';
+        return;
+    }
+
+    length = strlen(source);
+    while (length > 0) {
+        snprintf(destination, destinationSize, "%.*s...", (int)length, source);
+        if (MeasureText(destination, fontSize) <= maxWidth) {
+            return;
+        }
+        length -= 1;
+    }
+
+    CopyText(destination, destinationSize, "...");
+}
+
+static void LoadUIFont(void) {
+    const char *fontCandidates[] = {
+        "assets/ui_font.ttf",
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/calibri.ttf"
+    };
+    int index;
+
+    gUiFontLoaded = false;
+
+    for (index = 0; index < (int)(sizeof(fontCandidates) / sizeof(fontCandidates[0])); ++index) {
+        if (!FileExists(fontCandidates[index])) {
+            continue;
+        }
+
+        gUiFont = LoadFontEx(fontCandidates[index], 64, NULL, 0);
+        if (gUiFont.texture.id > 0) {
+            SetTextureFilter(gUiFont.texture, TEXTURE_FILTER_BILINEAR);
+            gUiFontLoaded = true;
+            return;
+        }
+    }
+}
+
+static void UnloadUIFont(void) {
+    if (!gUiFontLoaded) {
+        return;
+    }
+
+    UnloadFont(gUiFont);
+    gUiFontLoaded = false;
+    gUiFont = (Font){0};
+}
+
+static float MeasureUiTextWidth(const char *text, float fontSize) {
+    if (text == NULL || text[0] == '\0') {
+        return 0.0f;
+    }
+
+    if (gUiFontLoaded) {
+        return MeasureTextEx(gUiFont, text, fontSize, 1.0f).x;
+    }
+
+    return (float)MeasureText(text, (int)fontSize);
+}
+
+static void DrawUiText(const char *text, float x, float y, float fontSize, Color color) {
+    if (text == NULL || text[0] == '\0') {
+        return;
+    }
+
+    if (gUiFontLoaded) {
+        DrawTextEx(gUiFont, text, (Vector2){x, y}, fontSize, 1.0f, color);
+    } else {
+        DrawText(text, (int)x, (int)y, (int)fontSize, color);
+    }
+}
+
+static void FitUiTextWithEllipsis(char *destination,
+                                  size_t destinationSize,
+                                  const char *source,
+                                  float fontSize,
+                                  float maxWidth) {
+    size_t length;
+
+    if (destinationSize == 0) {
+        return;
+    }
+
+    destination[0] = '\0';
+
+    if (source == NULL || maxWidth <= 0.0f) {
+        return;
+    }
+
+    CopyText(destination, destinationSize, source);
+    if (MeasureUiTextWidth(destination, fontSize) <= maxWidth) {
+        return;
+    }
+
+    if (MeasureUiTextWidth("...", fontSize) > maxWidth) {
+        destination[0] = '\0';
+        return;
+    }
+
+    length = strlen(source);
+    while (length > 0) {
+        snprintf(destination, destinationSize, "%.*s...", (int)length, source);
+        if (MeasureUiTextWidth(destination, fontSize) <= maxWidth) {
+            return;
+        }
+        length -= 1;
+    }
+
+    CopyText(destination, destinationSize, "...");
 }
 
 static void TrimName(char *text) {
@@ -415,6 +635,176 @@ static bool LoadPlayersFromJson(PlayerStore *players) {
     return true;
 }
 
+static int CompareLeaderboardEntries(const LeaderboardEntry *left, const LeaderboardEntry *right) {
+    if (left->score != right->score) {
+        return (left->score > right->score) ? 1 : -1;
+    }
+    if (left->level != right->level) {
+        return (left->level > right->level) ? 1 : -1;
+    }
+    if (left->combo != right->combo) {
+        return (left->combo > right->combo) ? 1 : -1;
+    }
+    if (left->fruits != right->fruits) {
+        return (left->fruits > right->fruits) ? 1 : -1;
+    }
+    if (left->elapsedSeconds != right->elapsedSeconds) {
+        return (left->elapsedSeconds > right->elapsedSeconds) ? 1 : -1;
+    }
+    return 0;
+}
+
+static void SortLeaderboard(void) {
+    int i;
+    int j;
+
+    for (i = 0; i < gLeaderboardCount - 1; ++i) {
+        for (j = i + 1; j < gLeaderboardCount; ++j) {
+            if (CompareLeaderboardEntries(&gLeaderboard[j], &gLeaderboard[i]) > 0) {
+                LeaderboardEntry temp = gLeaderboard[i];
+                gLeaderboard[i] = gLeaderboard[j];
+                gLeaderboard[j] = temp;
+            }
+        }
+    }
+}
+
+static bool SaveLeaderboard(void) {
+    FILE *file;
+    int index;
+
+    file = fopen(LEADERBOARD_FILE_TMP, "wb");
+    if (file == NULL) {
+        return false;
+    }
+
+    for (index = 0; index < gLeaderboardCount; ++index) {
+        const LeaderboardEntry *entry = &gLeaderboard[index];
+        fprintf(file,
+                "%s\t%d\t%d\t%d\t%d\t%.2f\t%d\n",
+                entry->name,
+                entry->score,
+                entry->level,
+                entry->combo,
+                entry->fruits,
+                entry->elapsedSeconds,
+                (int)entry->mode);
+    }
+
+    fclose(file);
+
+    remove(LEADERBOARD_FILE_PATH);
+    if (rename(LEADERBOARD_FILE_TMP, LEADERBOARD_FILE_PATH) != 0) {
+        remove(LEADERBOARD_FILE_TMP);
+        return false;
+    }
+
+    return true;
+}
+
+static void LoadLeaderboard(void) {
+    FILE *file;
+    char line[256];
+
+    gLeaderboardCount = 0;
+    memset(gLeaderboard, 0, sizeof(gLeaderboard));
+
+    file = fopen(LEADERBOARD_FILE_PATH, "rb");
+    if (file == NULL) {
+        return;
+    }
+
+    while (fgets(line, (int)sizeof(line), file) != NULL && gLeaderboardCount < LEADERBOARD_MAX_ENTRIES) {
+        LeaderboardEntry entry;
+        char name[MAX_NAME_LENGTH + 1];
+        int score;
+        int level;
+        int combo;
+        int fruits;
+        float elapsed;
+        int mode;
+
+        if (sscanf(line,
+                   "%31[^\t]\t%d\t%d\t%d\t%d\t%f\t%d",
+                   name,
+                   &score,
+                   &level,
+                   &combo,
+                   &fruits,
+                   &elapsed,
+                   &mode) != 7) {
+            continue;
+        }
+
+        CopyText(entry.name, sizeof(entry.name), name);
+        TrimName(entry.name);
+        if (entry.name[0] == '\0') {
+            continue;
+        }
+
+        entry.score = score;
+        entry.level = ClampInt(level, 1, LEVEL_MAX);
+        entry.combo = ClampInt(combo, 0, 999);
+        entry.fruits = ClampInt(fruits, 0, 9999);
+        entry.elapsedSeconds = elapsed;
+        entry.mode = (GameMode)ClampInt(mode, MODE_SOLO, MODE_PVAI);
+
+        gLeaderboard[gLeaderboardCount] = entry;
+        gLeaderboardCount += 1;
+    }
+
+    fclose(file);
+    SortLeaderboard();
+}
+
+static const char *GetModeShortName(GameMode mode) {
+    if (mode == MODE_PVP) {
+        return "PVP";
+    }
+    if (mode == MODE_PVAI) {
+        return "PVAI";
+    }
+    return "SOLO";
+}
+
+static void RegisterMatchInLeaderboard(const MatchState *match) {
+    LeaderboardEntry entry;
+    int scoreA = match->snakes[0].score;
+    int scoreB = (match->snakeCount > 1) ? match->snakes[1].score : scoreA;
+    int bestScore = (scoreA > scoreB) ? scoreA : scoreB;
+    const char *name = match->snakes[0].name;
+
+    if (match->snakeCount > 1) {
+        if (match->winnerIndex >= 0) {
+            name = match->snakes[match->winnerIndex].name;
+        } else {
+            name = (scoreA >= scoreB) ? match->snakes[0].name : match->snakes[1].name;
+        }
+    }
+
+    memset(&entry, 0, sizeof(entry));
+    CopyText(entry.name, sizeof(entry.name), name);
+    entry.score = bestScore;
+    entry.level = match->level;
+    entry.combo = match->maxComboStreak;
+    entry.fruits = match->fruitsEatenTotal;
+    entry.elapsedSeconds = match->elapsedSeconds;
+    entry.mode = match->mode;
+
+    if (gLeaderboardCount < LEADERBOARD_MAX_ENTRIES) {
+        gLeaderboard[gLeaderboardCount] = entry;
+        gLeaderboardCount += 1;
+    } else {
+        if (CompareLeaderboardEntries(&entry, &gLeaderboard[gLeaderboardCount - 1]) <= 0) {
+            return;
+        }
+        gLeaderboard[gLeaderboardCount - 1] = entry;
+    }
+
+    SortLeaderboard();
+    SaveLeaderboard();
+}
+
 static void SetStatusMessage(GameState *game, const char *text, float durationSeconds) {
     CopyText(game->statusMessage, sizeof(game->statusMessage), text);
     game->statusMessageTimer = durationSeconds;
@@ -461,17 +851,17 @@ static Rectangle GetSetupNameRect(int visualIndex) {
 }
 
 static Rectangle GetSetupAddButtonRect(void) {
-    Rectangle rectangle = {590.0f, 245.0f, 220.0f, 52.0f};
-    return rectangle;
-}
-
-static Rectangle GetSetupStartButtonRect(void) {
     Rectangle rectangle = {590.0f, 320.0f, 220.0f, 52.0f};
     return rectangle;
 }
 
+static Rectangle GetSetupStartButtonRect(void) {
+    Rectangle rectangle = {590.0f, 386.0f, 220.0f, 52.0f};
+    return rectangle;
+}
+
 static Rectangle GetSetupBackButtonRect(void) {
-    Rectangle rectangle = {590.0f, 395.0f, 220.0f, 52.0f};
+    Rectangle rectangle = {590.0f, 452.0f, 220.0f, 52.0f};
     return rectangle;
 }
 
@@ -724,6 +1114,171 @@ static bool IsCellObstacle(const MatchState *match, Cell cell) {
     return false;
 }
 
+static bool IsCellDanger(const MatchState *match, Cell cell) {
+    return match->danger.active && CellsEqual(match->danger.position, cell);
+}
+
+static int GetLevelVisualStyle(int level) {
+    int normalizedLevel = ClampInt(level, 1, LEVEL_MAX);
+    return (normalizedLevel - 1) % 4;
+}
+
+static int GetLevelThemeIndex(int level) {
+    int normalizedLevel = ClampInt(level, 1, LEVEL_MAX);
+    return (normalizedLevel - 1) % LEVEL_THEME_COUNT;
+}
+
+static const char *GetCurrentThemeName(const MatchState *match) {
+    return kThemeNames[GetLevelThemeIndex(match->level)];
+}
+
+static Vector2 DirectionToUnitVector(Direction direction) {
+    if (direction == DIR_UP) {
+        return (Vector2){0.0f, -1.0f};
+    }
+    if (direction == DIR_RIGHT) {
+        return (Vector2){1.0f, 0.0f};
+    }
+    if (direction == DIR_DOWN) {
+        return (Vector2){0.0f, 1.0f};
+    }
+    return (Vector2){-1.0f, 0.0f};
+}
+
+static void ApplyLevelVisualTheme(MatchState *match) {
+    int themeIndex = GetLevelThemeIndex(match->level);
+    int snakeIndex;
+
+    for (snakeIndex = 0; snakeIndex < match->snakeCount; ++snakeIndex) {
+        int colorSlot = snakeIndex % 2;
+        match->snakes[snakeIndex].bodyTint = kSnakeBodyThemes[themeIndex][colorSlot];
+        match->snakes[snakeIndex].headTint = kSnakeHeadThemes[themeIndex][colorSlot];
+    }
+}
+
+static FruitType PickNextFruitType(FruitType previousType) {
+    int candidate = GetRandomValue(0, FRUIT_COUNT - 1);
+
+    if (FRUIT_COUNT > 1 && candidate == (int)previousType) {
+        candidate = (candidate + GetRandomValue(1, FRUIT_COUNT - 1)) % FRUIT_COUNT;
+    }
+
+    return (FruitType)candidate;
+}
+
+static bool IsCellValidForFood(const MatchState *match, Cell cell) {
+    if (IsOutOfBounds(cell)) {
+        return false;
+    }
+
+    if (IsCellOccupiedBySnakes(match, cell) || IsCellObstacle(match, cell) || IsCellDanger(match, cell)) {
+        return false;
+    }
+
+    return true;
+}
+
+static bool PlaceFoodAt(MatchState *match, Cell cell, bool golden) {
+    if (!IsCellValidForFood(match, cell)) {
+        return false;
+    }
+
+    match->food.position = cell;
+    match->food.active = true;
+    match->food.type = PickNextFruitType(match->food.type);
+    match->food.golden = golden;
+    match->food.pulseTime = 0.0f;
+    match->food.lifetime = golden ? GOLDEN_FOOD_LIFETIME_SECONDS : 0.0f;
+    return true;
+}
+
+static bool TrySpawnFoodNearSnake(MatchState *match, bool golden) {
+    int attempt;
+
+    if (match->snakeCount <= 0) {
+        return false;
+    }
+
+    for (attempt = 0; attempt < 260; ++attempt) {
+        int snakeIndex = GetRandomValue(0, match->snakeCount - 1);
+        const SnakeEntity *snake = &match->snakes[snakeIndex];
+        Cell candidate;
+        int distance;
+
+        if (!snake->alive) {
+            continue;
+        }
+
+        candidate.x = snake->body[0].x + GetRandomValue(-FRUIT_NEAR_SNAKE_MAX_DISTANCE, FRUIT_NEAR_SNAKE_MAX_DISTANCE);
+        candidate.y = snake->body[0].y + GetRandomValue(-FRUIT_NEAR_SNAKE_MAX_DISTANCE, FRUIT_NEAR_SNAKE_MAX_DISTANCE);
+
+        if (IsOutOfBounds(candidate)) {
+            continue;
+        }
+
+        distance = ManhattanDistance(candidate, snake->body[0]);
+        if (distance < FRUIT_NEAR_SNAKE_MIN_DISTANCE || distance > FRUIT_NEAR_SNAKE_MAX_DISTANCE) {
+            continue;
+        }
+
+        if (PlaceFoodAt(match, candidate, golden)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void SetPersonalEncouragement(GameState *game,
+                                     const MatchState *match,
+                                     int eaterIndex,
+                                     FruitType eatenFruitType,
+                                     bool eatenGolden,
+                                     int comboStreak,
+                                     int comboBonus) {
+    const char *playerName = "Champion";
+    const char *fruitName = kFruitNames[(int)eatenFruitType];
+
+    if (eaterIndex >= 0 && eaterIndex < match->snakeCount) {
+        playerName = match->snakes[eaterIndex].name;
+    }
+
+    if (eatenGolden && comboBonus > 0) {
+        SetStatusMessage(game,
+                         TextFormat("Fatoumata: %s, Golden %s! Combo x%d +%d.",
+                                    playerName,
+                                    fruitName,
+                                    comboStreak,
+                                    comboBonus),
+                         3.2f);
+        return;
+    }
+
+    if (eatenGolden) {
+        SetStatusMessage(game,
+                         TextFormat("Fatoumata: wow %s! Golden %s +25.", playerName, fruitName),
+                         3.2f);
+        return;
+    }
+
+    if (comboBonus > 0) {
+        SetStatusMessage(game,
+                         TextFormat("Fatoumata: %s, %s! Combo x%d +%d.",
+                                    playerName,
+                                    fruitName,
+                                    comboStreak,
+                                    comboBonus),
+                         3.0f);
+        return;
+    }
+
+    SetStatusMessage(game,
+                     TextFormat(kEncouragementLines[GetRandomValue(0, (int)(sizeof(kEncouragementLines) / sizeof(kEncouragementLines[0])) - 1)],
+                                playerName,
+                                fruitName),
+                     3.0f);
+}
+
 static bool IsCellInSpawnSafeZone(Cell cell) {
     int midY = GRID_HEIGHT / 2;
     int leftSafeMaxX = 10;
@@ -879,28 +1434,87 @@ static void BuildObstacleLayoutForLevel(MatchState *match) {
 static bool TrySpawnFood(MatchState *match) {
     int attempt;
     Cell candidate;
+    bool golden;
+
+    golden = (match->level >= GOLDEN_FOOD_MIN_LEVEL &&
+              GetRandomValue(1, 100) <= GOLDEN_FOOD_CHANCE_PERCENT);
+
+    if (GetRandomValue(1, 100) <= FRUIT_NEAR_SNAKE_CHANCE_PERCENT) {
+        if (TrySpawnFoodNearSnake(match, golden)) {
+            return true;
+        }
+    }
 
     for (attempt = 0; attempt < 1000; ++attempt) {
         candidate.x = GetRandomValue(0, GRID_WIDTH - 1);
         candidate.y = GetRandomValue(0, GRID_HEIGHT - 1);
-        if (!IsCellOccupiedBySnakes(match, candidate) && !IsCellObstacle(match, candidate)) {
-            match->food.position = candidate;
-            match->food.active = true;
+        if (PlaceFoodAt(match, candidate, golden)) {
             return true;
         }
     }
 
     for (candidate.y = 0; candidate.y < GRID_HEIGHT; ++candidate.y) {
         for (candidate.x = 0; candidate.x < GRID_WIDTH; ++candidate.x) {
-            if (!IsCellOccupiedBySnakes(match, candidate) && !IsCellObstacle(match, candidate)) {
-                match->food.position = candidate;
-                match->food.active = true;
+            if (PlaceFoodAt(match, candidate, golden)) {
                 return true;
             }
         }
     }
 
     match->food.active = false;
+    match->food.type = FRUIT_APPLE;
+    match->food.golden = false;
+    match->food.lifetime = 0.0f;
+    return false;
+}
+
+static bool TrySpawnDangerFood(MatchState *match) {
+    int attempt;
+    Cell candidate;
+    bool spawnDanger = (match->level >= DANGER_FOOD_MIN_LEVEL &&
+                        GetRandomValue(1, 100) <= DANGER_FOOD_CHANCE_PERCENT);
+
+    if (!spawnDanger) {
+        match->danger.active = false;
+        match->danger.pulseTime = 0.0f;
+        return true;
+    }
+
+    for (attempt = 0; attempt < 1000; ++attempt) {
+        candidate.x = GetRandomValue(0, GRID_WIDTH - 1);
+        candidate.y = GetRandomValue(0, GRID_HEIGHT - 1);
+
+        if (IsCellOccupiedBySnakes(match, candidate) || IsCellObstacle(match, candidate)) {
+            continue;
+        }
+        if (match->food.active && CellsEqual(match->food.position, candidate)) {
+            continue;
+        }
+
+        match->danger.position = candidate;
+        match->danger.active = true;
+        match->danger.pulseTime = 0.0f;
+        return true;
+    }
+
+    for (candidate.y = 0; candidate.y < GRID_HEIGHT; ++candidate.y) {
+        for (candidate.x = 0; candidate.x < GRID_WIDTH; ++candidate.x) {
+            if (IsCellOccupiedBySnakes(match, candidate) || IsCellObstacle(match, candidate)) {
+                continue;
+            }
+            if (match->food.active && CellsEqual(match->food.position, candidate)) {
+                continue;
+            }
+
+            match->danger.position = candidate;
+            match->danger.active = true;
+            match->danger.pulseTime = 0.0f;
+            return true;
+        }
+    }
+
+    match->danger.active = false;
+    match->danger.pulseTime = 0.0f;
     return false;
 }
 
@@ -1011,9 +1625,24 @@ static void StartMatch(GameState *game) {
     match->tickAccumulator = 0.0f;
     match->levelBannerTimer = 0.0f;
     match->elapsedSeconds = 0.0f;
+    match->comboTimer = 0.0f;
+    match->introCountdownTimer = MATCH_INTRO_COUNTDOWN_SECONDS;
+    match->introGoTimer = 0.0f;
     match->winnerIndex = -1;
     match->finished = false;
+    match->comboStreak = 0;
+    match->comboLastBonus = 0;
+    match->maxComboStreak = 0;
+    match->fruitsEatenTotal = 0;
+    match->goldenFruitsEaten = 0;
+    match->toxicHits = 0;
+    match->introWordIndex = GetRandomValue(0, (int)(sizeof(kStartWords) / sizeof(kStartWords[0])) - 1);
+    match->food.type = FRUIT_APPLE;
     match->food.pulseTime = 0.0f;
+    match->food.golden = false;
+    match->food.lifetime = 0.0f;
+    match->danger.active = false;
+    match->danger.pulseTime = 0.0f;
     match->snakeCount = (game->selectedMode == MODE_SOLO) ? 1 : 2;
 
     ResetSnake(&match->snakes[0],
@@ -1036,8 +1665,12 @@ static void StartMatch(GameState *game) {
                    (Color){239, 185, 132, 255});
     }
 
+    ApplyLevelVisualTheme(match);
+
     BuildObstacleLayoutForLevel(match);
     TrySpawnFood(match);
+    TrySpawnDangerFood(match);
+    SetStatusMessage(game, "Prepare-toi... debut du match dans 3 secondes!", 2.0f);
     game->screen = SCREEN_PLAYING;
 }
 
@@ -1067,26 +1700,26 @@ static void HandleHumanDirections(MatchState *match) {
             RequestDirection(playerOne, DIR_LEFT);
         }
 
-        if (IsKeyPressed(KEY_W)) {
+        if (IsKeyPressed(KEY_W) || IsKeyPressed(KEY_Z)) {
             RequestDirection(playerTwo, DIR_UP);
         } else if (IsKeyPressed(KEY_D)) {
             RequestDirection(playerTwo, DIR_RIGHT);
         } else if (IsKeyPressed(KEY_S)) {
             RequestDirection(playerTwo, DIR_DOWN);
-        } else if (IsKeyPressed(KEY_A)) {
+        } else if (IsKeyPressed(KEY_A) || IsKeyPressed(KEY_Q)) {
             RequestDirection(playerTwo, DIR_LEFT);
         }
 
         return;
     }
 
-    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) {
+    if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W) || IsKeyPressed(KEY_Z)) {
         RequestDirection(playerOne, DIR_UP);
     } else if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) {
         RequestDirection(playerOne, DIR_RIGHT);
     } else if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) {
         RequestDirection(playerOne, DIR_DOWN);
-    } else if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) {
+    } else if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A) || IsKeyPressed(KEY_Q)) {
         RequestDirection(playerOne, DIR_LEFT);
     }
 }
@@ -1115,7 +1748,7 @@ static bool WouldCollideWithSnake(const SnakeEntity *snake,
 static bool IsCandidateSafeForAi(const MatchState *match, int snakeIndex, Cell candidate) {
     int targetIndex;
 
-    if (IsOutOfBounds(candidate) || IsCellObstacle(match, candidate)) {
+    if (IsOutOfBounds(candidate) || IsCellObstacle(match, candidate) || IsCellDanger(match, candidate)) {
         return false;
     }
 
@@ -1266,7 +1899,13 @@ static void AdvanceMatchOneTick(GameState *game) {
     Cell nextHeads[2] = {{0, 0}, {0, 0}};
     bool willGrow[2] = {false, false};
     bool dead[2] = {false, false};
+    bool ateDanger[2] = {false, false};
     bool anyFoodEaten = false;
+    int eaterIndex = -1;
+    FruitType eatenFruitType = match->food.type;
+    bool eatenGolden = match->food.golden;
+    int comboStreakForMessage = 0;
+    int comboBonusForMessage = 0;
     int snakeIndex;
 
     if (match->finished) {
@@ -1294,6 +1933,9 @@ static void AdvanceMatchOneTick(GameState *game) {
             dead[snakeIndex] = true;
         } else if (IsCellObstacle(match, nextHeads[snakeIndex])) {
             dead[snakeIndex] = true;
+        } else if (IsCellDanger(match, nextHeads[snakeIndex])) {
+            dead[snakeIndex] = true;
+            ateDanger[snakeIndex] = true;
         }
     }
 
@@ -1361,13 +2003,70 @@ static void AdvanceMatchOneTick(GameState *game) {
         }
 
         if (willGrow[snakeIndex]) {
-            snake->score += 10;
+            snake->score += match->food.golden ? GOLDEN_FOOD_SCORE : NORMAL_FOOD_SCORE;
+            match->fruitsEatenTotal += 1;
+            if (match->food.golden) {
+                match->goldenFruitsEaten += 1;
+            }
             anyFoodEaten = true;
+            if (eaterIndex == -1) {
+                eaterIndex = snakeIndex;
+            }
         }
     }
 
-    if (anyFoodEaten) {
-        TrySpawnFood(match);
+    {
+        bool dangerTriggered = false;
+
+        if (anyFoodEaten && eaterIndex >= 0) {
+            SnakeEntity *eater = &match->snakes[eaterIndex];
+            int comboBonus;
+
+            match->comboStreak = (match->comboTimer > 0.0f) ? (match->comboStreak + 1) : 1;
+            match->comboTimer = COMBO_WINDOW_SECONDS;
+            if (match->comboStreak > match->maxComboStreak) {
+                match->maxComboStreak = match->comboStreak;
+            }
+
+            comboBonus = (match->comboStreak > 1)
+                         ? ClampInt((match->comboStreak - 1) * COMBO_BONUS_STEP, 0, COMBO_BONUS_MAX)
+                         : 0;
+
+            if (comboBonus > 0) {
+                eater->score += comboBonus;
+            }
+
+            match->comboLastBonus = comboBonus;
+            comboStreakForMessage = match->comboStreak;
+            comboBonusForMessage = comboBonus;
+        }
+
+        for (snakeIndex = 0; snakeIndex < match->snakeCount; ++snakeIndex) {
+            if (ateDanger[snakeIndex]) {
+                SetStatusMessage(game, TextFormat("Oups %s! Fruit toxique mange, tu perds.", match->snakes[snakeIndex].name), 2.2f);
+                match->toxicHits += 1;
+                match->comboStreak = 0;
+                match->comboLastBonus = 0;
+                match->comboTimer = 0.0f;
+                dangerTriggered = true;
+                break;
+            }
+        }
+
+        if (anyFoodEaten) {
+            TrySpawnFood(match);
+            TrySpawnDangerFood(match);
+
+            if (!dangerTriggered) {
+                SetPersonalEncouragement(game,
+                                         match,
+                                         eaterIndex,
+                                         eatenFruitType,
+                                         eatenGolden,
+                                         comboStreakForMessage,
+                                         comboBonusForMessage);
+            }
+        }
     }
 
     {
@@ -1383,10 +2082,15 @@ static void AdvanceMatchOneTick(GameState *game) {
             match->previousLevel = match->level;
             match->level = newLevel;
             match->levelBannerTimer = 2.2f;
+            ApplyLevelVisualTheme(match);
 
             BuildObstacleLayoutForLevel(match);
             if (match->food.active && IsCellObstacle(match, match->food.position)) {
                 TrySpawnFood(match);
+                TrySpawnDangerFood(match);
+            }
+            if (match->danger.active && IsCellObstacle(match, match->danger.position)) {
+                TrySpawnDangerFood(match);
             }
         }
 
@@ -1431,6 +2135,7 @@ static void AdvanceMatchOneTick(GameState *game) {
     }
 
     if (match->finished) {
+        RegisterMatchInLeaderboard(match);
         game->screen = SCREEN_GAME_OVER;
     }
 }
@@ -1660,8 +2365,9 @@ static void HandleSetupInput(GameState *game) {
 }
 
 static void HandlePlayingInput(GameState *game) {
-    if (IsKeyPressed(KEY_P)) {
+    if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_SPACE)) {
         game->screen = SCREEN_PAUSED;
+        SetStatusMessage(game, "Pause active. P/Espace/Enter pour reprendre.", 2.0f);
         return;
     }
 
@@ -1670,16 +2376,21 @@ static void HandlePlayingInput(GameState *game) {
         return;
     }
 
+    if (game->match.introCountdownTimer > 0.0f || game->match.introGoTimer > 0.0f) {
+        return;
+    }
+
     HandleHumanDirections(&game->match);
 }
 
 static void HandlePausedInput(GameState *game) {
-    if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_ENTER)) {
+    if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER)) {
         game->screen = SCREEN_PLAYING;
+        SetStatusMessage(game, "Reprise de la partie!", 1.1f);
         return;
     }
 
-    if (IsKeyPressed(KEY_M) || IsKeyPressed(KEY_ESCAPE)) {
+    if (IsKeyPressed(KEY_M) || IsKeyPressed(KEY_SEMICOLON) || IsKeyPressed(KEY_ESCAPE)) {
         game->screen = SCREEN_MENU;
     }
 }
@@ -1690,22 +2401,57 @@ static void HandleGameOverInput(GameState *game) {
         return;
     }
 
-    if (IsKeyPressed(KEY_M) || IsKeyPressed(KEY_ESCAPE)) {
+    if (IsKeyPressed(KEY_M) || IsKeyPressed(KEY_SEMICOLON) || IsKeyPressed(KEY_ESCAPE)) {
         game->screen = SCREEN_MENU;
     }
 }
 
+static void DrawFilledDiamond(Vector2 center, float radius, Color color);
+
 static void DrawBackgroundDecor(const GameState *game) {
     int index;
+    Color topColor = (Color){10, 24, 34, 255};
+    Color bottomColor = (Color){4, 11, 16, 255};
+    Color auraColor = (Color){69, 121, 86, 255};
 
-    DrawRectangleGradientV(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, (Color){10, 24, 34, 255}, (Color){4, 11, 16, 255});
+    if (game->screen == SCREEN_PLAYING || game->screen == SCREEN_PAUSED || game->screen == SCREEN_GAME_OVER) {
+        int themeIndex = GetLevelThemeIndex(game->match.level);
+
+        if (themeIndex == 0) {
+            topColor = (Color){9, 35, 25, 255};
+            bottomColor = (Color){4, 18, 13, 255};
+            auraColor = (Color){116, 186, 98, 255};
+        } else if (themeIndex == 1) {
+            topColor = (Color){10, 16, 48, 255};
+            bottomColor = (Color){4, 8, 28, 255};
+            auraColor = (Color){83, 228, 220, 255};
+        } else if (themeIndex == 2) {
+            topColor = (Color){12, 31, 28, 255};
+            bottomColor = (Color){6, 18, 16, 255};
+            auraColor = (Color){212, 186, 102, 255};
+        } else if (themeIndex == 3) {
+            topColor = (Color){44, 19, 39, 255};
+            bottomColor = (Color){23, 11, 21, 255};
+            auraColor = (Color){244, 139, 190, 255};
+        } else if (themeIndex == 4) {
+            topColor = (Color){11, 27, 46, 255};
+            bottomColor = (Color){6, 16, 29, 255};
+            auraColor = (Color){132, 198, 255, 255};
+        } else {
+            topColor = (Color){25, 12, 42, 255};
+            bottomColor = (Color){11, 7, 22, 255};
+            auraColor = (Color){249, 157, 219, 255};
+        }
+    }
+
+    DrawRectangleGradientV(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, topColor, bottomColor);
 
     for (index = 0; index < 8; ++index) {
         float phase = game->uiTime * 0.42f + (float)index * 0.63f;
         float x = 120.0f + (float)index * 150.0f + 26.0f * sinf(phase);
         float y = 90.0f + (float)(index % 3) * 210.0f + 22.0f * cosf(phase * 0.85f);
         float radius = 120.0f + 20.0f * sinf(phase * 0.72f);
-        DrawCircleV((Vector2){x, y}, radius, Fade((Color){69, 121, 86, 255}, 0.10f));
+        DrawCircleV((Vector2){x, y}, radius, Fade(auraColor, 0.07f + 0.04f * (0.5f + 0.5f * sinf(phase * 0.8f))));
     }
 }
 
@@ -1713,23 +2459,146 @@ static void DrawBoard(const MatchState *match) {
     int x;
     int y;
     int index;
+    int themeIndex = GetLevelThemeIndex(match->level);
     Rectangle boardRect = GetBoardRect();
+    Color frameOuter;
+    Color frameInner;
+    Color cellEven;
+    Color cellOdd;
+    Color gridColor;
+    Color motifColor;
+    Color motifAccent;
+    Color obstacleOuter;
+    Color obstacleInner;
+    Color obstacleBorder;
+
+    if (themeIndex == 0) {
+        frameOuter = (Color){24, 58, 36, 255};
+        frameInner = (Color){31, 77, 46, 255};
+        cellEven = (Color){43, 100, 58, 255};
+        cellOdd = (Color){36, 87, 52, 255};
+        gridColor = Fade((Color){15, 35, 20, 255}, 0.40f);
+        motifColor = Fade((Color){160, 212, 123, 255}, 0.28f);
+        motifAccent = Fade((Color){206, 239, 178, 255}, 0.20f);
+        obstacleOuter = (Color){96, 120, 84, 255};
+        obstacleInner = (Color){122, 150, 104, 255};
+        obstacleBorder = Fade((Color){27, 46, 24, 255}, 0.72f);
+    } else if (themeIndex == 1) {
+        frameOuter = (Color){17, 24, 72, 255};
+        frameInner = (Color){25, 37, 104, 255};
+        cellEven = (Color){28, 48, 116, 255};
+        cellOdd = (Color){23, 41, 101, 255};
+        gridColor = Fade((Color){98, 238, 231, 255}, 0.30f);
+        motifColor = Fade((Color){85, 241, 225, 255}, 0.30f);
+        motifAccent = Fade((Color){249, 138, 208, 255}, 0.24f);
+        obstacleOuter = (Color){78, 92, 164, 255};
+        obstacleInner = (Color){113, 132, 207, 255};
+        obstacleBorder = Fade((Color){28, 38, 79, 255}, 0.76f);
+    } else if (themeIndex == 2) {
+        frameOuter = (Color){17, 52, 43, 255};
+        frameInner = (Color){24, 70, 56, 255};
+        cellEven = (Color){35, 93, 74, 255};
+        cellOdd = (Color){30, 82, 66, 255};
+        gridColor = Fade((Color){230, 197, 111, 255}, 0.28f);
+        motifColor = Fade((Color){239, 211, 127, 255}, 0.27f);
+        motifAccent = Fade((Color){125, 216, 180, 255}, 0.22f);
+        obstacleOuter = (Color){130, 106, 59, 255};
+        obstacleInner = (Color){170, 142, 82, 255};
+        obstacleBorder = Fade((Color){61, 49, 26, 255}, 0.78f);
+    } else if (themeIndex == 3) {
+        frameOuter = (Color){70, 26, 61, 255};
+        frameInner = (Color){95, 36, 84, 255};
+        cellEven = (Color){120, 56, 105, 255};
+        cellOdd = (Color){105, 48, 93, 255};
+        gridColor = Fade((Color){255, 193, 227, 255}, 0.25f);
+        motifColor = Fade((Color){246, 157, 207, 255}, 0.30f);
+        motifAccent = Fade((Color){255, 216, 184, 255}, 0.22f);
+        obstacleOuter = (Color){154, 86, 141, 255};
+        obstacleInner = (Color){189, 118, 174, 255};
+        obstacleBorder = Fade((Color){65, 27, 59, 255}, 0.74f);
+    } else if (themeIndex == 4) {
+        frameOuter = (Color){20, 52, 85, 255};
+        frameInner = (Color){30, 69, 108, 255};
+        cellEven = (Color){47, 97, 146, 255};
+        cellOdd = (Color){40, 84, 128, 255};
+        gridColor = Fade((Color){188, 231, 255, 255}, 0.26f);
+        motifColor = Fade((Color){157, 221, 255, 255}, 0.29f);
+        motifAccent = Fade((Color){194, 248, 194, 255}, 0.22f);
+        obstacleOuter = (Color){87, 125, 169, 255};
+        obstacleInner = (Color){122, 160, 200, 255};
+        obstacleBorder = Fade((Color){31, 48, 76, 255}, 0.75f);
+    } else {
+        frameOuter = (Color){44, 26, 78, 255};
+        frameInner = (Color){62, 36, 106, 255};
+        cellEven = (Color){85, 52, 143, 255};
+        cellOdd = (Color){73, 45, 126, 255};
+        gridColor = Fade((Color){255, 202, 235, 255}, 0.28f);
+        motifColor = Fade((Color){247, 145, 214, 255}, 0.30f);
+        motifAccent = Fade((Color){170, 193, 255, 255}, 0.24f);
+        obstacleOuter = (Color){124, 92, 177, 255};
+        obstacleInner = (Color){157, 124, 208, 255};
+        obstacleBorder = Fade((Color){50, 32, 84, 255}, 0.75f);
+    }
 
     DrawRectangleRounded((Rectangle){boardRect.x - 10.0f, boardRect.y - 10.0f, boardRect.width + 20.0f, boardRect.height + 20.0f},
                          0.02f,
                          8,
-                         Fade(BLACK, 0.34f));
+                         Fade(frameOuter, 0.92f));
 
-    DrawRectangleRounded(boardRect, 0.02f, 8, (Color){23, 48, 31, 255});
+    DrawRectangleRounded(boardRect, 0.02f, 8, frameInner);
     DrawRectangleRounded((Rectangle){boardRect.x + 5.0f, boardRect.y + 5.0f, boardRect.width - 10.0f, boardRect.height - 10.0f},
                          0.02f,
                          8,
-                         (Color){29, 59, 38, 255});
+                         LerpColor(frameInner, BLACK, 0.08f));
 
     for (y = 0; y < GRID_HEIGHT; ++y) {
         for (x = 0; x < GRID_WIDTH; ++x) {
-            Color cellColor = ((x + y) % 2 == 0) ? (Color){34, 70, 44, 255} : (Color){30, 64, 40, 255};
+            float shimmer = 0.10f * (0.5f + 0.5f * sinf((float)x * 0.72f + (float)y * 0.59f + match->elapsedSeconds * 1.35f));
+            Color baseColor = ((x + y) % 2 == 0) ? cellEven : cellOdd;
+            Color cellColor = LerpColor(baseColor, WHITE, shimmer);
+            float px = (float)(BOARD_OFFSET_X + x * CELL_SIZE);
+            float py = (float)(BOARD_OFFSET_Y + y * CELL_SIZE);
+
             DrawRectangle(BOARD_OFFSET_X + x * CELL_SIZE, BOARD_OFFSET_Y + y * CELL_SIZE, CELL_SIZE, CELL_SIZE, cellColor);
+
+            if (themeIndex == 0) {
+                if (((x * 7 + y * 11 + match->level) % 19) == 0) {
+                    DrawCircleV((Vector2){px + CELL_SIZE * 0.28f, py + CELL_SIZE * 0.34f}, 2.8f, motifColor);
+                    DrawCircleV((Vector2){px + CELL_SIZE * 0.62f, py + CELL_SIZE * 0.62f}, 1.8f, motifAccent);
+                }
+            } else if (themeIndex == 1) {
+                if (((x + y + match->level) % 6) == 0) {
+                    Vector2 center = {px + CELL_SIZE * 0.5f, py + CELL_SIZE * 0.5f};
+                    DrawLineEx((Vector2){center.x - 3.8f, center.y}, (Vector2){center.x + 3.8f, center.y}, 1.4f, motifColor);
+                    DrawLineEx((Vector2){center.x, center.y - 3.8f}, (Vector2){center.x, center.y + 3.8f}, 1.4f, motifAccent);
+                }
+            } else if (themeIndex == 2) {
+                if ((x % 5 == 0) && (y % 4 == 0)) {
+                    DrawRectangle((int)(px + CELL_SIZE * 0.22f), (int)(py + CELL_SIZE * 0.22f), 4, 4, motifColor);
+                    DrawRectangle((int)(px + CELL_SIZE * 0.62f), (int)(py + CELL_SIZE * 0.62f), 3, 3, motifAccent);
+                }
+            } else if (themeIndex == 3) {
+                if (((x * 3 + y * 5 + match->level) % 11) == 0) {
+                    DrawCircleV((Vector2){px + CELL_SIZE * 0.5f, py + CELL_SIZE * 0.5f}, 2.6f, motifColor);
+                    DrawCircleLines((int)(px + CELL_SIZE * 0.5f), (int)(py + CELL_SIZE * 0.5f), 4.2f, motifAccent);
+                }
+            } else if (themeIndex == 4) {
+                if (((x + 2 * y + match->level) % 7) == 0) {
+                    DrawLineEx((Vector2){px + CELL_SIZE * 0.22f, py + CELL_SIZE * 0.22f},
+                               (Vector2){px + CELL_SIZE * 0.78f, py + CELL_SIZE * 0.78f},
+                               1.4f,
+                               motifColor);
+                    DrawLineEx((Vector2){px + CELL_SIZE * 0.78f, py + CELL_SIZE * 0.22f},
+                               (Vector2){px + CELL_SIZE * 0.22f, py + CELL_SIZE * 0.78f},
+                               1.2f,
+                               motifAccent);
+                }
+            } else {
+                if (((x * 5 + y * 7 + match->level) % 13) == 0) {
+                    DrawFilledDiamond((Vector2){px + CELL_SIZE * 0.5f, py + CELL_SIZE * 0.5f}, 3.0f, motifColor);
+                    DrawFilledDiamond((Vector2){px + CELL_SIZE * 0.5f, py + CELL_SIZE * 0.5f}, 1.5f, motifAccent);
+                }
+            }
         }
     }
 
@@ -1739,15 +2608,15 @@ static void DrawBoard(const MatchState *match) {
         float py = (float)(BOARD_OFFSET_Y + obstacle.y * CELL_SIZE);
         Rectangle obstacleRect = {px + 2.0f, py + 2.0f, (float)CELL_SIZE - 4.0f, (float)CELL_SIZE - 4.0f};
 
-        DrawRectangleRounded(obstacleRect, 0.25f, 8, (Color){88, 98, 114, 255});
+        DrawRectangleRounded(obstacleRect, 0.25f, 8, obstacleOuter);
         DrawRectangleRounded((Rectangle){obstacleRect.x + 3.0f,
                                          obstacleRect.y + 3.0f,
                                          obstacleRect.width - 6.0f,
                                          obstacleRect.height - 6.0f},
                              0.18f,
                              8,
-                             (Color){118, 127, 145, 255});
-        DrawRectangleLinesEx(obstacleRect, 1.5f, Fade(BLACK, 0.45f));
+                             obstacleInner);
+        DrawRectangleLinesEx(obstacleRect, 1.5f, obstacleBorder);
     }
 
     for (x = 0; x <= GRID_WIDTH; ++x) {
@@ -1755,7 +2624,7 @@ static void DrawBoard(const MatchState *match) {
                  BOARD_OFFSET_Y,
                  BOARD_OFFSET_X + x * CELL_SIZE,
                  BOARD_OFFSET_Y + BOARD_PIXEL_HEIGHT,
-                 Fade(BLACK, 0.18f));
+                 gridColor);
     }
 
     for (y = 0; y <= GRID_HEIGHT; ++y) {
@@ -1763,8 +2632,66 @@ static void DrawBoard(const MatchState *match) {
                  BOARD_OFFSET_Y + y * CELL_SIZE,
                  BOARD_OFFSET_X + BOARD_PIXEL_WIDTH,
                  BOARD_OFFSET_Y + y * CELL_SIZE,
-                 Fade(BLACK, 0.18f));
+                 gridColor);
     }
+
+    if (themeIndex == 2 || themeIndex == 5) {
+        DrawText("FS",
+                 (int)(boardRect.x + 8.0f),
+                 (int)(boardRect.y + 6.0f),
+                 18,
+                 Fade((Color){239, 211, 127, 255}, 0.42f));
+        DrawText("FS",
+                 (int)(boardRect.x + boardRect.width - 30.0f),
+                 (int)(boardRect.y + boardRect.height - 26.0f),
+                 18,
+                 Fade((Color){239, 211, 127, 255}, 0.42f));
+    }
+}
+
+static void DrawFilledDiamond(Vector2 center, float radius, Color color) {
+    Vector2 top = {center.x, center.y - radius};
+    Vector2 right = {center.x + radius, center.y};
+    Vector2 bottom = {center.x, center.y + radius};
+    Vector2 left = {center.x - radius, center.y};
+
+    DrawTriangle(top, right, bottom, color);
+    DrawTriangle(top, bottom, left, color);
+}
+
+static Vector2 PolarPoint(Vector2 center, float radius, float angle) {
+    Vector2 point = {
+        center.x + cosf(angle) * radius,
+        center.y + sinf(angle) * radius
+    };
+    return point;
+}
+
+static void DrawStarToken(Vector2 center,
+                          float outerRadius,
+                          float innerRadius,
+                          int spikes,
+                          float rotation,
+                          Color fillColor,
+                          Color outlineColor) {
+    float step = 6.28318530718f / (float)spikes;
+    int index;
+
+    for (index = 0; index < spikes; ++index) {
+        float angleA = rotation + step * (float)index;
+        float angleB = angleA + step * 0.5f;
+        float angleC = angleA + step;
+        Vector2 pointA = PolarPoint(center, outerRadius, angleA);
+        Vector2 pointB = PolarPoint(center, innerRadius, angleB);
+        Vector2 pointC = PolarPoint(center, outerRadius, angleC);
+
+        DrawTriangle(pointA, pointB, pointC, fillColor);
+        DrawLineEx(pointA, pointB, 1.4f, outlineColor);
+        DrawLineEx(pointB, pointC, 1.4f, outlineColor);
+    }
+
+    DrawCircleV(center, innerRadius * 0.82f, Fade(LerpColor(fillColor, WHITE, 0.22f), 0.95f));
+    DrawCircleLines((int)center.x, (int)center.y, innerRadius * 0.82f, Fade(outlineColor, 0.85f));
 }
 
 static void DrawSnakeSegment(const GameState *game,
@@ -1772,18 +2699,59 @@ static void DrawSnakeSegment(const GameState *game,
                              bool isHead,
                              Direction direction,
                              Color tint) {
+    int style = GetLevelVisualStyle(game->match.level);
     Vector2 pixel = CellToPixel(cell);
     Rectangle destination = {pixel.x + 1.0f, pixel.y + 1.0f, (float)CELL_SIZE - 2.0f, (float)CELL_SIZE - 2.0f};
+    Vector2 center = {destination.x + destination.width * 0.5f, destination.y + destination.height * 0.5f};
+    float radius = destination.width * 0.46f;
 
-    if (game->texturesReady) {
+    if (style == 0 && game->texturesReady) {
         Texture2D texture = isHead ? game->headTexture : game->snakeTexture;
         Rectangle source = {0.0f, 0.0f, (float)texture.width, (float)texture.height};
         Vector2 origin = {destination.width * 0.5f, destination.height * 0.5f};
         float rotation = isHead ? DirectionRotationDegrees(direction) : 0.0f;
 
         DrawTexturePro(texture, source, destination, origin, rotation, tint);
-    } else {
+        return;
+    }
+
+    if (style == 0) {
         DrawRectangleRounded(destination, 0.28f, 8, tint);
+        DrawRectangleLinesEx(destination, 1.2f, Fade(LerpColor(tint, BLACK, 0.45f), 0.75f));
+    } else if (style == 1) {
+        DrawCircleV(center, radius, tint);
+        DrawCircleLines((int)center.x, (int)center.y, radius, Fade(LerpColor(tint, BLACK, 0.40f), 0.78f));
+    } else if (style == 2) {
+        DrawFilledDiamond(center, radius, tint);
+        DrawFilledDiamond(center, radius * 0.72f, Fade(LerpColor(tint, WHITE, 0.2f), 0.75f));
+        DrawLineEx((Vector2){center.x, center.y - radius}, (Vector2){center.x + radius, center.y}, 1.3f, Fade(BLACK, 0.55f));
+        DrawLineEx((Vector2){center.x + radius, center.y}, (Vector2){center.x, center.y + radius}, 1.3f, Fade(BLACK, 0.55f));
+        DrawLineEx((Vector2){center.x, center.y + radius}, (Vector2){center.x - radius, center.y}, 1.3f, Fade(BLACK, 0.55f));
+        DrawLineEx((Vector2){center.x - radius, center.y}, (Vector2){center.x, center.y - radius}, 1.3f, Fade(BLACK, 0.55f));
+    } else {
+        Rectangle block = {destination.x + 1.0f, destination.y + 1.0f, destination.width - 2.0f, destination.height - 2.0f};
+        DrawRectangleRounded(block, 0.08f, 8, tint);
+        DrawRectangleRounded((Rectangle){block.x + 4.0f, block.y + 4.0f, block.width - 8.0f, block.height - 8.0f},
+                             0.08f,
+                             8,
+                             Fade(LerpColor(tint, WHITE, 0.25f), 0.8f));
+        DrawRectangleLinesEx(block, 1.4f, Fade(LerpColor(tint, BLACK, 0.45f), 0.8f));
+    }
+
+    if (isHead) {
+        Vector2 forward = DirectionToUnitVector(direction);
+        Vector2 side = {-forward.y, forward.x};
+        Vector2 eyeA = {center.x + forward.x * radius * 0.25f + side.x * radius * 0.20f,
+                        center.y + forward.y * radius * 0.25f + side.y * radius * 0.20f};
+        Vector2 eyeB = {center.x + forward.x * radius * 0.25f - side.x * radius * 0.20f,
+                        center.y + forward.y * radius * 0.25f - side.y * radius * 0.20f};
+        Vector2 nose = {center.x + forward.x * radius * 0.52f, center.y + forward.y * radius * 0.52f};
+
+        DrawCircleV(eyeA, radius * 0.11f, BLACK);
+        DrawCircleV(eyeB, radius * 0.11f, BLACK);
+        DrawCircleV((Vector2){eyeA.x + radius * 0.04f, eyeA.y - radius * 0.04f}, radius * 0.03f, RAYWHITE);
+        DrawCircleV((Vector2){eyeB.x + radius * 0.04f, eyeB.y - radius * 0.04f}, radius * 0.03f, RAYWHITE);
+        DrawCircleV(nose, radius * 0.07f, (Color){220, 80, 80, 255});
     }
 }
 
@@ -1808,46 +2776,176 @@ static void DrawSnakeEntity(const GameState *game, const SnakeEntity *snake) {
 
 static void DrawFood(const GameState *game, const Food *food) {
     Vector2 pixel;
-    Rectangle destination;
+    Vector2 center;
     float pulse;
     float size;
     float offset;
+    float radius;
+    float rotation;
+    Color fruitColor;
+    Color edgeColor;
+
+    (void)game;
 
     if (!food->active) {
         return;
     }
 
     pixel = CellToPixel(food->position);
-    pulse = 0.88f + 0.16f * sinf(food->pulseTime * 5.0f);
+    pulse = food->golden
+            ? (0.82f + 0.22f * sinf(food->pulseTime * 8.0f))
+            : (0.88f + 0.16f * sinf(food->pulseTime * 5.0f));
     size = ((float)CELL_SIZE - 4.0f) * pulse;
     offset = ((float)CELL_SIZE - size) * 0.5f;
+    fruitColor = kFruitColors[(int)food->type];
+    edgeColor = Fade(LerpColor(fruitColor, BLACK, 0.46f), 0.92f);
 
-    destination = (Rectangle){pixel.x + offset, pixel.y + offset, size, size};
+    center = (Vector2){pixel.x + offset + size * 0.5f, pixel.y + offset + size * 0.5f};
+    radius = size * 0.45f;
+    rotation = food->pulseTime * 0.9f + (float)food->type * 0.45f;
 
-    if (game->texturesReady) {
-        Rectangle source = {0.0f, 0.0f, (float)game->foodTexture.width, (float)game->foodTexture.height};
-        DrawTexturePro(game->foodTexture, source, destination, (Vector2){0.0f, 0.0f}, 0.0f, WHITE);
+    if (food->golden) {
+        DrawCircleV(center, radius * 1.24f, Fade((Color){255, 224, 132, 255}, 0.24f));
+        DrawStarToken(center,
+                      radius * 1.02f,
+                      radius * 0.46f,
+                      10,
+                      rotation,
+                      (Color){251, 198, 68, 255},
+                      (Color){154, 103, 18, 255});
     } else {
-        DrawRectangleRounded(destination, 0.4f, 8, RED);
+        DrawCircleV(center, radius * 1.22f, Fade(fruitColor, 0.25f));
+        DrawStarToken(center,
+                      radius,
+                      radius * 0.43f,
+                      8,
+                      rotation,
+                      fruitColor,
+                      edgeColor);
+    }
+
+    if (food->golden) {
+        float ringRadius = radius * 1.30f + 1.4f * sinf(food->pulseTime * 8.0f);
+        DrawCircleLines((int)center.x, (int)center.y, ringRadius, Fade((Color){255, 232, 164, 255}, 0.86f));
+    }
+
+    if (!food->golden) {
+        Color iconColor = Fade(RAYWHITE, 0.92f);
+
+        if (food->type == FRUIT_APPLE) {
+            DrawCircleV(center, radius * 0.21f, iconColor);
+        } else if (food->type == FRUIT_ORANGE) {
+            DrawCircleLines((int)center.x, (int)center.y, radius * 0.36f, iconColor);
+            DrawLineEx((Vector2){center.x - radius * 0.32f, center.y},
+                       (Vector2){center.x + radius * 0.32f, center.y},
+                       2.2f,
+                       iconColor);
+        } else if (food->type == FRUIT_GRAPE) {
+            DrawCircleV((Vector2){center.x - radius * 0.14f, center.y - radius * 0.08f}, radius * 0.13f, iconColor);
+            DrawCircleV((Vector2){center.x + radius * 0.14f, center.y - radius * 0.08f}, radius * 0.13f, iconColor);
+            DrawCircleV((Vector2){center.x, center.y + radius * 0.14f}, radius * 0.13f, iconColor);
+        } else {
+            DrawCircleLines((int)center.x, (int)center.y, radius * 0.32f, iconColor);
+            DrawCircleV(center, radius * 0.10f, iconColor);
+        }
     }
 }
 
-static void DrawHudCard(const SnakeEntity *snake, float x, float y, float width) {
-    Rectangle card = {x, y, width, 90.0f};
+static void DrawDangerItem(const MatchState *match) {
+    Vector2 pixel;
+    Vector2 center;
+    float pulse;
+    float size;
+    float offset;
+    float radius;
+    int tooth;
+
+    if (!match->danger.active) {
+        return;
+    }
+
+    pixel = CellToPixel(match->danger.position);
+    pulse = 0.86f + 0.18f * sinf(match->danger.pulseTime * 7.5f);
+    size = ((float)CELL_SIZE - 4.0f) * pulse;
+    offset = ((float)CELL_SIZE - size) * 0.5f;
+    center = (Vector2){pixel.x + offset + size * 0.5f, pixel.y + offset + size * 0.5f};
+    radius = size * 0.46f;
+
+    DrawCircleV(center, radius + 3.0f, Fade((Color){214, 82, 94, 255}, 0.35f));
+    DrawCircleLines((int)center.x, (int)center.y, radius + 3.0f, Fade((Color){254, 156, 169, 255}, 0.72f));
+
+    DrawLineEx((Vector2){center.x - radius * 1.05f, center.y + radius * 0.80f},
+               (Vector2){center.x + radius * 1.05f, center.y - radius * 0.80f},
+               4.0f,
+               (Color){233, 225, 206, 255});
+    DrawLineEx((Vector2){center.x - radius * 1.05f, center.y - radius * 0.80f},
+               (Vector2){center.x + radius * 1.05f, center.y + radius * 0.80f},
+               4.0f,
+               (Color){233, 225, 206, 255});
+
+    DrawCircleV((Vector2){center.x - radius * 1.02f, center.y + radius * 0.78f}, radius * 0.23f, (Color){224, 214, 196, 255});
+    DrawCircleV((Vector2){center.x + radius * 1.02f, center.y - radius * 0.78f}, radius * 0.23f, (Color){224, 214, 196, 255});
+    DrawCircleV((Vector2){center.x - radius * 1.02f, center.y - radius * 0.78f}, radius * 0.23f, (Color){224, 214, 196, 255});
+    DrawCircleV((Vector2){center.x + radius * 1.02f, center.y + radius * 0.78f}, radius * 0.23f, (Color){224, 214, 196, 255});
+
+    DrawCircleV(center, radius * 0.78f, (Color){240, 233, 217, 255});
+    DrawRectangleRounded((Rectangle){center.x - radius * 0.52f, center.y + radius * 0.22f, radius * 1.04f, radius * 0.52f},
+                         0.28f,
+                         8,
+                         (Color){232, 224, 207, 255});
+    DrawCircleV((Vector2){center.x - radius * 0.26f, center.y - radius * 0.08f}, radius * 0.18f, (Color){28, 29, 33, 255});
+    DrawCircleV((Vector2){center.x + radius * 0.26f, center.y - radius * 0.08f}, radius * 0.18f, (Color){28, 29, 33, 255});
+    DrawTriangle((Vector2){center.x, center.y + radius * 0.07f},
+                 (Vector2){center.x - radius * 0.13f, center.y + radius * 0.30f},
+                 (Vector2){center.x + radius * 0.13f, center.y + radius * 0.30f},
+                 (Color){36, 38, 44, 255});
+    DrawLineEx((Vector2){center.x - radius * 0.36f, center.y + radius * 0.47f},
+               (Vector2){center.x + radius * 0.36f, center.y + radius * 0.47f},
+               2.0f,
+               (Color){88, 82, 74, 255});
+    for (tooth = 1; tooth <= 3; ++tooth) {
+        float x = center.x - radius * 0.34f + (float)tooth * radius * 0.17f;
+        DrawLineEx((Vector2){x, center.y + radius * 0.38f},
+                   (Vector2){x, center.y + radius * 0.56f},
+                   1.6f,
+                   (Color){120, 110, 95, 255});
+    }
+}
+
+static void DrawHudCard(const SnakeEntity *snake, float x, float y, float width, float height) {
+    Rectangle card = {x, y, width, height};
     Color statusColor = snake->alive ? (Color){133, 214, 135, 255} : (Color){220, 112, 112, 255};
+    int nameFont = ClampInt((int)(height * 0.30f), 16, 26);
+    int scoreFont = ClampInt((int)(height * 0.23f), 14, 20);
+    int statusFont = ClampInt((int)(height * 0.20f), 12, 18);
+    const char *statusLabel = snake->alive ? "Alive" : "Out";
+    int statusWidth = MeasureText(statusLabel, statusFont);
+    int maxNameWidth = (int)(width - 52.0f - (float)statusWidth);
+    int statusX = (int)(card.x + width - 14.0f - (float)statusWidth);
+    int nameY = (int)(card.y + 8.0f);
+    int scoreY = (int)(card.y + height * 0.56f);
+    char displayName[MAX_NAME_LENGTH + 4];
 
     DrawRectangleRounded(card, 0.12f, 8, Fade((Color){12, 24, 30, 255}, 0.88f));
     DrawRectangleLinesEx(card, 2.0f, Fade(snake->bodyTint, 0.92f));
 
-    DrawText(snake->name, (int)(card.x + 14.0f), (int)(card.y + 10.0f), 26, RAYWHITE);
-    DrawText(TextFormat("Score: %d", snake->score), (int)(card.x + 14.0f), (int)(card.y + 48.0f), 20, Fade(RAYWHITE, 0.95f));
-    DrawText(snake->alive ? "Alive" : "Out", (int)(card.x + width - 74.0f), (int)(card.y + 50.0f), 18, statusColor);
+    FitTextWithEllipsis(displayName, sizeof(displayName), snake->name, nameFont, maxNameWidth);
+
+    DrawText(displayName, (int)(card.x + 14.0f), nameY, nameFont, RAYWHITE);
+    DrawText(TextFormat("Score: %d", snake->score), (int)(card.x + 14.0f), scoreY, scoreFont, Fade(RAYWHITE, 0.95f));
+    DrawText(statusLabel, statusX, scoreY + 1, statusFont, statusColor);
 }
 
 static void DrawSidePanel(const GameState *game) {
     const MatchState *match = &game->match;
     Rectangle panel = GetSidePanelRect();
     float cursorY = panel.y + 24.0f;
+    float controlsHeight = (match->mode == MODE_PVP) ? 122.0f : 98.0f;
+    float controlsTop = panel.y + panel.height - controlsHeight;
+    float cardsTop;
+    float availableForCards;
+    float cardGap = (match->snakeCount > 1) ? 10.0f : 0.0f;
+    float cardHeight;
     int index;
 
     DrawRectangleRounded(panel, 0.05f, 8, Fade((Color){7, 15, 20, 255}, 0.87f));
@@ -1855,6 +2953,13 @@ static void DrawSidePanel(const GameState *game) {
 
     DrawText("Snake Arena", (int)(panel.x + 20.0f), (int)cursorY, 38, RAYWHITE);
     cursorY += 52.0f;
+
+    DrawText(kCreatorSignature,
+             (int)(panel.x + 20.0f),
+             (int)cursorY,
+             18,
+             Fade((Color){210, 227, 188, 255}, 0.9f));
+    cursorY += 28.0f;
 
     DrawText(TextFormat("Mode: %s", kModeNames[match->mode]), (int)(panel.x + 20.0f), (int)cursorY, 24, Fade(RAYWHITE, 0.92f));
     cursorY += 34.0f;
@@ -1878,8 +2983,52 @@ static void DrawSidePanel(const GameState *game) {
     DrawText(TextFormat("Level: %d", match->level), (int)(panel.x + 20.0f), (int)cursorY, 24, Fade((Color){170, 220, 140, 255}, 0.96f));
     cursorY += 34.0f;
 
+    DrawText(TextFormat("Style: %s", GetCurrentThemeName(match)),
+             (int)(panel.x + 20.0f),
+             (int)cursorY,
+             20,
+             Fade((Color){198, 224, 244, 255}, 0.93f));
+    cursorY += 28.0f;
+
     DrawText(TextFormat("Speed: %.2f cells/s", 1.0f / match->tickDuration), (int)(panel.x + 20.0f), (int)cursorY, 20, Fade(RAYWHITE, 0.9f));
     cursorY += 30.0f;
+
+    DrawText(TextFormat("Fruit: %s%s",
+                        kFruitNames[(int)match->food.type],
+                        match->food.golden ? " (gold)" : ""),
+             (int)(panel.x + 20.0f),
+             (int)cursorY,
+             19,
+             Fade(kFruitColors[(int)match->food.type], 0.96f));
+    cursorY += 26.0f;
+
+    if (match->comboStreak > 1 && match->comboTimer > 0.0f) {
+        DrawText(TextFormat("Combo: x%d  bonus +%d", match->comboStreak, match->comboLastBonus),
+                 (int)(panel.x + 20.0f),
+                 (int)cursorY,
+                 18,
+                 Fade((Color){255, 217, 129, 255}, 0.96f));
+    } else if (match->comboTimer > 0.0f) {
+        DrawText("Combo: x1 (enchaine vite)",
+                 (int)(panel.x + 20.0f),
+                 (int)cursorY,
+                 18,
+                 Fade((Color){214, 232, 177, 255}, 0.9f));
+    } else {
+        DrawText("Combo: pret",
+                 (int)(panel.x + 20.0f),
+                 (int)cursorY,
+                 18,
+                 Fade((Color){188, 198, 204, 255}, 0.84f));
+    }
+    cursorY += 24.0f;
+
+    DrawText(match->danger.active ? "Danger: tete d os (evite)" : "Danger: none",
+             (int)(panel.x + 20.0f),
+             (int)cursorY,
+             18,
+             match->danger.active ? Fade((Color){255, 157, 157, 255}, 0.96f) : Fade((Color){188, 198, 204, 255}, 0.84f));
+    cursorY += 28.0f;
 
     if (match->mode == MODE_PVP) {
         float remaining = PVP_ROUND_LIMIT_SECONDS - match->elapsedSeconds;
@@ -1893,28 +3042,38 @@ static void DrawSidePanel(const GameState *game) {
         cursorY += 34.0f;
     }
 
-    for (index = 0; index < match->snakeCount; ++index) {
-        DrawHudCard(&match->snakes[index], panel.x + 16.0f, cursorY, panel.width - 32.0f);
-        cursorY += 108.0f;
+    cardsTop = cursorY;
+    availableForCards = controlsTop - cardsTop - 10.0f;
+    if (availableForCards < 72.0f) {
+        availableForCards = 72.0f;
     }
 
-    cursorY += 8.0f;
-    DrawText("Controls", (int)(panel.x + 20.0f), (int)cursorY, 24, Fade(RAYWHITE, 0.92f));
-    cursorY += 34.0f;
+    cardHeight = (availableForCards - cardGap * (float)(match->snakeCount - 1)) / (float)match->snakeCount;
+    cardHeight = ClampFloat(cardHeight, 64.0f, 94.0f);
+
+    cursorY = cardsTop;
+    for (index = 0; index < match->snakeCount; ++index) {
+        DrawHudCard(&match->snakes[index], panel.x + 16.0f, cursorY, panel.width - 32.0f, cardHeight);
+        cursorY += cardHeight + cardGap;
+    }
+
+    cursorY = controlsTop + 2.0f;
+    DrawText("Controls", (int)(panel.x + 20.0f), (int)cursorY, 22, Fade(RAYWHITE, 0.92f));
+    cursorY += 30.0f;
 
     if (match->mode == MODE_PVP) {
-        DrawText("P1: Arrows", (int)(panel.x + 20.0f), (int)cursorY, 20, Fade(RAYWHITE, 0.88f));
-        cursorY += 26.0f;
-        DrawText("P2: WASD", (int)(panel.x + 20.0f), (int)cursorY, 20, Fade(RAYWHITE, 0.88f));
-        cursorY += 26.0f;
+        DrawText("P1: Arrows", (int)(panel.x + 20.0f), (int)cursorY, 18, Fade(RAYWHITE, 0.88f));
+        cursorY += 22.0f;
+        DrawText("P2: WASD / ZQSD", (int)(panel.x + 20.0f), (int)cursorY, 18, Fade(RAYWHITE, 0.88f));
+        cursorY += 22.0f;
     } else {
-        DrawText("Move: Arrows or WASD", (int)(panel.x + 20.0f), (int)cursorY, 20, Fade(RAYWHITE, 0.88f));
-        cursorY += 26.0f;
+        DrawText("Move: Arrows or WASD / ZQSD", (int)(panel.x + 20.0f), (int)cursorY, 18, Fade(RAYWHITE, 0.88f));
+        cursorY += 22.0f;
     }
 
-    DrawText("P: Pause", (int)(panel.x + 20.0f), (int)cursorY, 20, Fade(RAYWHITE, 0.88f));
-    cursorY += 26.0f;
-    DrawText("Esc: Back to menu", (int)(panel.x + 20.0f), (int)cursorY, 20, Fade(RAYWHITE, 0.88f));
+    DrawText("P / Space: Pause", (int)(panel.x + 20.0f), (int)cursorY, 18, Fade(RAYWHITE, 0.88f));
+    cursorY += 22.0f;
+    DrawText("Esc: Back to menu", (int)(panel.x + 20.0f), (int)cursorY, 18, Fade(RAYWHITE, 0.88f));
 }
 
 static void DrawLevelBanner(const MatchState *match) {
@@ -1923,11 +3082,120 @@ static void DrawLevelBanner(const MatchState *match) {
     }
 
     {
+        char bannerText[96];
+        int textWidth;
         float alpha = ClampFloat(match->levelBannerTimer / 2.2f, 0.0f, 1.0f);
-        Rectangle banner = {(float)(WINDOW_WIDTH / 2 - 180), 42.0f, 360.0f, 56.0f};
+        Rectangle banner = {(float)(WINDOW_WIDTH / 2 - 260), 42.0f, 520.0f, 56.0f};
+
+        snprintf(bannerText, sizeof(bannerText), "LEVEL %d - %s", match->level, GetCurrentThemeName(match));
+        textWidth = MeasureText(bannerText, 28);
+
         DrawRectangleRounded(banner, 0.2f, 8, Fade((Color){12, 26, 16, 255}, 0.85f * alpha));
         DrawRectangleLinesEx(banner, 2.0f, Fade((Color){150, 220, 136, 255}, alpha));
-        DrawText(TextFormat("LEVEL %d", match->level), (int)(banner.x + 112.0f), (int)(banner.y + 14.0f), 30, Fade(RAYWHITE, alpha));
+        DrawText(bannerText,
+                 (int)(banner.x + banner.width * 0.5f - (float)textWidth * 0.5f),
+                 (int)(banner.y + 14.0f),
+                 28,
+                 Fade(RAYWHITE, alpha));
+    }
+}
+
+static void DrawMatchIntroOverlay(const MatchState *match) {
+    Rectangle overlay;
+    char matchupLine[160];
+    char matchupDisplay[160];
+    char sublineDisplay[96];
+
+    if (match->introCountdownTimer <= 0.0f && match->introGoTimer <= 0.0f) {
+        return;
+    }
+
+    if (match->snakeCount == 1) {
+        snprintf(matchupLine, sizeof(matchupLine), "Joueuse: %s", match->snakes[0].name);
+    } else {
+        snprintf(matchupLine,
+                 sizeof(matchupLine),
+                 "Match: %s vs %s",
+                 match->snakes[0].name,
+                 match->snakes[1].name);
+    }
+
+    FitUiTextWithEllipsis(matchupDisplay, sizeof(matchupDisplay), matchupLine, 23.0f, 420.0f);
+
+    overlay = (Rectangle){(float)(WINDOW_WIDTH / 2 - 230), (float)(WINDOW_HEIGHT / 2 - 120), 460.0f, 240.0f};
+
+    DrawRectangleRounded(overlay, 0.14f, 8, Fade((Color){6, 14, 20, 255}, 0.88f));
+    DrawRectangleLinesEx(overlay, 2.0f, Fade((Color){181, 223, 168, 255}, 0.90f));
+    DrawRectangleRounded((Rectangle){overlay.x + 18.0f, overlay.y + 10.0f, overlay.width - 36.0f, 34.0f},
+                         0.30f,
+                         8,
+                         Fade((Color){13, 29, 40, 255}, 0.82f));
+    DrawUiText("MATCH INTRO",
+             overlay.x + overlay.width * 0.5f - MeasureUiTextWidth("MATCH INTRO", 20.0f) * 0.5f,
+             overlay.y + 16.0f,
+             20.0f,
+             Fade((Color){192, 227, 243, 255}, 0.94f));
+
+    if (match->introCountdownTimer > 0.0f) {
+        int seconds = ClampInt((int)ceilf(match->introCountdownTimer), 1, 3);
+        float pulse = 0.58f + 0.42f * sinf(match->introCountdownTimer * 8.5f);
+        int countdownFont = 96 + (int)(8.0f * pulse);
+        float titleWidth = MeasureUiTextWidth("PRET ?", 36.0f);
+        float secondsWidth = MeasureUiTextWidth(TextFormat("%d", seconds), (float)countdownFont);
+
+        DrawUiText("PRET ?",
+                 overlay.x + overlay.width * 0.5f - titleWidth * 0.5f,
+                 overlay.y + 48.0f,
+                 36.0f,
+                 Fade((Color){226, 237, 214, 255}, 0.96f));
+        DrawUiText(TextFormat("%d", seconds),
+                 overlay.x + overlay.width * 0.5f - secondsWidth * 0.5f,
+                 overlay.y + 86.0f,
+                 (float)countdownFont,
+                 Fade((Color){255, 226, 159, 255}, 0.98f));
+
+        FitUiTextWithEllipsis(sublineDisplay,
+                              sizeof(sublineDisplay),
+                              "Le match commence...",
+                              23.0f,
+                              420.0f);
+        DrawUiText(matchupDisplay,
+                 overlay.x + overlay.width * 0.5f - MeasureUiTextWidth(matchupDisplay, 23.0f) * 0.5f,
+                 overlay.y + 176.0f,
+                 23.0f,
+                 Fade((Color){227, 236, 248, 255}, 0.95f));
+        DrawUiText(sublineDisplay,
+                 overlay.x + overlay.width * 0.5f - MeasureUiTextWidth(sublineDisplay, 21.0f) * 0.5f,
+                 overlay.y + 205.0f,
+                 21.0f,
+                 Fade((Color){218, 228, 236, 255}, 0.92f));
+    } else {
+        const char *startWord = kStartWords[ClampInt(match->introWordIndex, 0, (int)(sizeof(kStartWords) / sizeof(kStartWords[0])) - 1)];
+        float alpha = ClampFloat(match->introGoTimer / MATCH_INTRO_GO_SECONDS, 0.0f, 1.0f);
+        int startFont = 68 + (int)((1.0f - alpha) * 20.0f);
+        float wordWidth = MeasureUiTextWidth(startWord, (float)startFont);
+
+        DrawUiText(startWord,
+                 overlay.x + overlay.width * 0.5f - wordWidth * 0.5f,
+                 overlay.y + 78.0f,
+                 (float)startFont,
+                 Fade((Color){255, 197, 111, 255}, 0.95f));
+
+        FitUiTextWithEllipsis(sublineDisplay,
+                              sizeof(sublineDisplay),
+                              "Fatoumata mode active!",
+                              24.0f,
+                              420.0f);
+        DrawUiText(matchupDisplay,
+                 overlay.x + overlay.width * 0.5f - MeasureUiTextWidth(matchupDisplay, 22.0f) * 0.5f,
+                 overlay.y + 170.0f,
+                 22.0f,
+                 Fade((Color){226, 235, 247, 255}, 0.95f));
+        DrawUiText(sublineDisplay,
+                 overlay.x + overlay.width * 0.5f - MeasureUiTextWidth(sublineDisplay, 24.0f) * 0.5f,
+                 overlay.y + 198.0f,
+                 24.0f,
+                 Fade((Color){227, 236, 248, 255}, 0.93f));
     }
 }
 
@@ -1954,6 +3222,7 @@ static void DrawPlayingScene(const GameState *game) {
     DrawBackgroundDecor(game);
     DrawBoard(match);
     DrawFood(game, &match->food);
+    DrawDangerItem(match);
 
     for (index = 0; index < match->snakeCount; ++index) {
         DrawSnakeEntity(game, &match->snakes[index]);
@@ -1961,6 +3230,7 @@ static void DrawPlayingScene(const GameState *game) {
 
     DrawSidePanel(game);
     DrawLevelBanner(match);
+    DrawMatchIntroOverlay(match);
     DrawStatusMessage(game);
 }
 
@@ -1972,6 +3242,7 @@ static void DrawMenuScreen(const GameState *game) {
 
     DrawText("SNAKE APEX", WINDOW_WIDTH / 2 - 240, 120, 82, RAYWHITE);
     DrawText("Desktop C11 game with levels, PvP and PvAI", WINDOW_WIDTH / 2 - 250, 210, 28, Fade((Color){198, 220, 195, 255}, 0.95f));
+    DrawText(TextFormat("A personal game by %s", kCreatorName), WINDOW_WIDTH / 2 - 188, 248, 24, Fade((Color){221, 236, 188, 255}, 0.95f));
 
     for (index = 0; index < MENU_ITEM_COUNT; ++index) {
         Rectangle itemRect = GetMenuItemRect(index);
@@ -2011,6 +3282,8 @@ static void DrawSetupScreen(const GameState *game) {
     int start;
     int end;
     int index;
+    char displayName[MAX_NAME_LENGTH + 4];
+    float slotsStartY = 602.0f;
     Vector2 mouse = GetMousePosition();
 
     DrawBackgroundDecor(game);
@@ -2021,8 +3294,18 @@ static void DrawSetupScreen(const GameState *game) {
     DrawRectangleRounded((Rectangle){112.0f, 210.0f, 440.0f, 500.0f}, 0.06f, 8, Fade((Color){8, 17, 22, 255}, 0.86f));
     DrawRectangleLinesEx((Rectangle){112.0f, 210.0f, 440.0f, 500.0f}, 2.0f, Fade((Color){106, 156, 108, 255}, 0.8f));
 
+    DrawRectangleRounded((Rectangle){590.0f, 210.0f, 300.0f, 96.0f}, 0.12f, 8, Fade((Color){10, 22, 29, 255}, 0.92f));
+    DrawRectangleLinesEx((Rectangle){590.0f, 210.0f, 300.0f, 96.0f}, 2.0f, Fade((Color){97, 142, 116, 255}, 0.82f));
+    DrawText("Use Up/Down to select name", 605, 224, 21, Fade(RAYWHITE, 0.92f));
+    if (requiredHumans == 2) {
+        DrawText("Tab switches active player", 605, 250, 20, Fade(RAYWHITE, 0.84f));
+    } else {
+        DrawText("Selected player shown below", 605, 250, 20, Fade(RAYWHITE, 0.84f));
+    }
+    DrawText("Enter starts the game", 605, 274, 20, Fade(RAYWHITE, 0.84f));
+
     for (index = 0; index < requiredHumans; ++index) {
-        Rectangle slotRect = {590.0f, 470.0f + (float)index * 82.0f, 300.0f, 70.0f};
+        Rectangle slotRect = {590.0f, slotsStartY + (float)index * 82.0f, 300.0f, 70.0f};
         bool active = (index == activePlayer);
         int chosenIndex = game->selectedNameIndex[index];
 
@@ -2031,8 +3314,14 @@ static void DrawSetupScreen(const GameState *game) {
         DrawRectangleRounded(slotRect, 0.15f, 8, Fade((Color){13, 26, 33, 255}, 0.92f));
         DrawRectangleLinesEx(slotRect, 2.0f, active ? Fade((Color){170, 220, 136, 255}, 0.95f) : Fade((Color){95, 134, 98, 255}, 0.8f));
 
+        FitTextWithEllipsis(displayName,
+                    sizeof(displayName),
+                    game->players.names[chosenIndex],
+                    24,
+                    (int)(slotRect.width - 78.0f));
+
         DrawText(TextFormat("P%d", index + 1), (int)(slotRect.x + 12.0f), (int)(slotRect.y + 18.0f), 30, Fade((Color){206, 226, 197, 255}, 0.95f));
-        DrawText(game->players.names[chosenIndex], (int)(slotRect.x + 62.0f), (int)(slotRect.y + 24.0f), 26, RAYWHITE);
+        DrawText(displayName, (int)(slotRect.x + 62.0f), (int)(slotRect.y + 24.0f), 24, RAYWHITE);
     }
 
     selected = ClampInt(selected, 0, game->players.count - 1);
@@ -2066,7 +3355,12 @@ static void DrawSetupScreen(const GameState *game) {
         DrawRectangleRounded(rowRect, 0.12f, 8, Fade(rowColor, 0.96f));
         DrawRectangleLinesEx(rowRect, 1.5f, isSelected ? Fade((Color){167, 218, 146, 255}, 0.95f) : Fade((Color){76, 111, 73, 255}, 0.8f));
 
-        DrawText(game->players.names[index], (int)(rowRect.x + 14.0f), (int)(rowRect.y + 8.0f), 24, RAYWHITE);
+        FitTextWithEllipsis(displayName,
+                    sizeof(displayName),
+                    game->players.names[index],
+                    22,
+                    (int)(rowRect.width - 30.0f));
+        DrawText(displayName, (int)(rowRect.x + 14.0f), (int)(rowRect.y + 9.0f), 22, RAYWHITE);
     }
 
     {
@@ -2087,21 +3381,19 @@ static void DrawSetupScreen(const GameState *game) {
         DrawText("Back", (int)(backButton.x + 84.0f), (int)(backButton.y + 14.0f), 24, RAYWHITE);
     }
 
-    DrawText("Use Up/Down to select name", 590, 225, 24, Fade(RAYWHITE, 0.9f));
-    if (requiredHumans == 2) {
-        DrawText("Tab switches active player", 590, 260, 22, Fade(RAYWHITE, 0.82f));
-    }
-    DrawText("Enter starts the game", 590, 290, 22, Fade(RAYWHITE, 0.82f));
+    DrawRectangleRounded((Rectangle){590.0f, 518.0f, 300.0f, 72.0f}, 0.12f, 8, Fade((Color){10, 22, 29, 255}, 0.92f));
+    DrawRectangleLinesEx((Rectangle){590.0f, 518.0f, 300.0f, 72.0f}, 2.0f, Fade((Color){97, 142, 116, 255}, 0.82f));
+
     DrawText(TextFormat("Advanced map [O]: %s", game->advancedMapEnabled ? "ON" : "OFF"),
-             590,
-             322,
-             22,
+             605,
+             532,
+             20,
              Fade((Color){188, 208, 228, 255}, 0.9f));
     if (game->selectedMode == MODE_PVAI) {
         DrawText(TextFormat("AI [Left/Right]: %s", kAiDifficultyNames[game->selectedAIDifficulty]),
-                 590,
-                 354,
-                 22,
+                 605,
+                 556,
+                 20,
                  Fade((Color){236, 212, 156, 255}, 0.9f));
     }
 
@@ -2130,58 +3422,275 @@ static void DrawPauseOverlay(void) {
     DrawRectangleLinesEx(overlay, 2.0f, Fade((Color){161, 214, 159, 255}, 0.95f));
 
     DrawText("PAUSED", WINDOW_WIDTH / 2 - 98, WINDOW_HEIGHT / 2 - 72, 56, RAYWHITE);
-    DrawText("Press P or Enter to continue", WINDOW_WIDTH / 2 - 172, WINDOW_HEIGHT / 2 + 8, 28, Fade(RAYWHITE, 0.92f));
-    DrawText("Press M to return to menu", WINDOW_WIDTH / 2 - 156, WINDOW_HEIGHT / 2 + 44, 24, Fade(RAYWHITE, 0.82f));
+    DrawText("Press P / Space / Enter to continue", WINDOW_WIDTH / 2 - 216, WINDOW_HEIGHT / 2 + 8, 28, Fade(RAYWHITE, 0.92f));
+    DrawText("Press M / ; / Esc for menu", WINDOW_WIDTH / 2 - 188, WINDOW_HEIGHT / 2 + 44, 24, Fade(RAYWHITE, 0.82f));
 }
 
 static void DrawGameOverOverlay(const GameState *game) {
     const MatchState *match = &game->match;
-    Rectangle overlay = {(float)(WINDOW_WIDTH / 2 - 330), (float)(WINDOW_HEIGHT / 2 - 170), 660.0f, 340.0f};
-    Rectangle replayButton = {(float)(overlay.x + 28.0f), (float)(overlay.y + 252.0f), 292.0f, 56.0f};
-    Rectangle menuButton = {(float)(overlay.x + 340.0f), (float)(overlay.y + 252.0f), 292.0f, 56.0f};
+    Rectangle overlay = {(float)(WINDOW_WIDTH / 2 - 380), (float)(WINDOW_HEIGHT / 2 - 260), 760.0f, 520.0f};
+    Rectangle replayButton = {(float)(overlay.x + 30.0f), (float)(overlay.y + overlay.height - 74.0f), 336.0f, 56.0f};
+    Rectangle menuButton = {(float)(overlay.x + overlay.width - 366.0f), (float)(overlay.y + overlay.height - 74.0f), 336.0f, 56.0f};
+    Rectangle leaderboardRect = {(float)(overlay.x + 16.0f), (float)(overlay.y + 256.0f), (float)(overlay.width - 32.0f), 176.0f};
     char headline[96];
+    char headlineDisplay[96];
+    char lineOne[128];
+    char lineTwo[128];
+    char lineThree[128];
+    char lineFour[128];
+    char leaderboardRowLeft[128];
+    char leaderboardRowRight[128];
+    char leaderboardLeftDisplay[128];
+    char leaderboardRightDisplay[128];
+    char matchupLine[160];
+    char flairLine[128];
+    char lineOneDisplay[128];
+    char lineTwoDisplay[128];
+    char lineThreeDisplay[128];
+    char lineFourDisplay[128];
+    char matchupDisplay[160];
+    char flairDisplay[128];
+    int performanceScore;
+    int rankIndex;
+    const char *badgeLabel = "BRONZE";
+    Color badgeColor = (Color){184, 138, 95, 255};
+    float headlineFont = 48.0f;
+    float actionFont = 25.0f;
+    float maxTextWidth = overlay.width - 64.0f;
+    float glowPulse = 0.5f + 0.5f * sinf(game->uiTime * 5.0f);
+    Color accentColor;
 
     if (match->mode == MODE_SOLO) {
         CopyText(headline, sizeof(headline), "Game Over");
+        CopyText(flairLine, sizeof(flairLine), "Mode Fatou: reviens plus forte!");
+        snprintf(matchupLine, sizeof(matchupLine), "Joueuse: %s", match->snakes[0].name);
+        accentColor = (Color){255, 183, 118, 255};
     } else if (match->winnerIndex >= 0) {
         snprintf(headline, sizeof(headline), "%s wins", match->snakes[match->winnerIndex].name);
+        snprintf(flairLine, sizeof(flairLine), "Mode Fatou: %s prend la couronne!", match->snakes[match->winnerIndex].name);
+        snprintf(matchupLine,
+                 sizeof(matchupLine),
+                 "Match joue: %s vs %s",
+                 match->snakes[0].name,
+                 match->snakes[1].name);
+        accentColor = (Color){169, 239, 158, 255};
     } else {
         CopyText(headline, sizeof(headline), "Draw");
+        CopyText(flairLine, sizeof(flairLine), "Mode Fatou: duel intense, rematch!");
+        snprintf(matchupLine,
+                 sizeof(matchupLine),
+                 "Match joue: %s vs %s",
+                 match->snakes[0].name,
+                 match->snakes[1].name);
+        accentColor = (Color){159, 218, 255, 255};
     }
 
     DrawRectangle(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT, Fade(BLACK, 0.58f));
     DrawRectangleRounded(overlay, 0.10f, 8, Fade((Color){6, 14, 18, 255}, 0.92f));
     DrawRectangleLinesEx(overlay, 2.0f, Fade((Color){166, 223, 156, 255}, 0.95f));
+    DrawRectangleLinesEx((Rectangle){overlay.x - 3.0f, overlay.y - 3.0f, overlay.width + 6.0f, overlay.height + 6.0f},
+                         2.0f,
+                         Fade(accentColor, 0.34f + 0.32f * glowPulse));
 
-    DrawText(headline,
-             (int)(overlay.x + overlay.width / 2.0f - (float)MeasureText(headline, 54) / 2.0f),
-             (int)(overlay.y + 36.0f),
-             54,
+    DrawRectangleRounded((Rectangle){overlay.x + 16.0f, overlay.y + 22.0f, overlay.width - 32.0f, 70.0f},
+                         0.16f,
+                         8,
+                         Fade((Color){12, 25, 31, 255}, 0.74f));
+    DrawRectangleRounded((Rectangle){overlay.x + 16.0f, overlay.y + 114.0f, overlay.width - 32.0f, 128.0f},
+                         0.12f,
+                         8,
+                         Fade((Color){10, 22, 28, 255}, 0.62f));
+
+    FitUiTextWithEllipsis(headlineDisplay, sizeof(headlineDisplay), headline, headlineFont, maxTextWidth);
+
+    DrawUiText(headlineDisplay,
+             overlay.x + overlay.width / 2.0f - MeasureUiTextWidth(headlineDisplay, headlineFont) / 2.0f + 2.0f,
+             overlay.y + 36.0f + 2.0f,
+             headlineFont,
+             Fade(BLACK, 0.72f));
+    DrawUiText(headlineDisplay,
+             overlay.x + overlay.width / 2.0f - MeasureUiTextWidth(headlineDisplay, headlineFont) / 2.0f,
+             overlay.y + 36.0f,
+             headlineFont,
              RAYWHITE);
 
-    DrawText(TextFormat("Level reached: %d", match->level), (int)(overlay.x + 32.0f), (int)(overlay.y + 126.0f), 32, Fade(RAYWHITE, 0.9f));
+    FitUiTextWithEllipsis(flairDisplay, sizeof(flairDisplay), flairLine, 24.0f, maxTextWidth);
+    DrawUiText(flairDisplay,
+             overlay.x + overlay.width / 2.0f - MeasureUiTextWidth(flairDisplay, 24.0f) / 2.0f,
+             overlay.y + 96.0f,
+             24.0f,
+             Fade(accentColor, 0.96f));
 
+    FitUiTextWithEllipsis(matchupDisplay, sizeof(matchupDisplay), matchupLine, 23.0f, maxTextWidth);
+    DrawUiText(matchupDisplay,
+             overlay.x + overlay.width / 2.0f - MeasureUiTextWidth(matchupDisplay, 23.0f) / 2.0f,
+             overlay.y + 122.0f,
+             23.0f,
+             Fade((Color){224, 235, 244, 255}, 0.95f));
+
+    performanceScore = (match->snakeCount == 1)
+                       ? match->snakes[0].score
+                       : ((match->snakes[0].score > match->snakes[1].score) ? match->snakes[0].score : match->snakes[1].score);
+
+    if (performanceScore >= 260 || match->level >= 9 || match->maxComboStreak >= 10) {
+        badgeLabel = "LEGENDARY";
+        badgeColor = (Color){255, 216, 126, 255};
+    } else if (performanceScore >= 170 || match->level >= 7 || match->maxComboStreak >= 7) {
+        badgeLabel = "GOLD";
+        badgeColor = (Color){244, 199, 103, 255};
+    } else if (performanceScore >= 90 || match->level >= 4 || match->maxComboStreak >= 4) {
+        badgeLabel = "SILVER";
+        badgeColor = (Color){184, 216, 236, 255};
+    }
+
+    {
+        Rectangle badgeRect = {overlay.x + overlay.width - 208.0f, overlay.y + 32.0f, 176.0f, 42.0f};
+        int badgeTextWidth = MeasureText(badgeLabel, 27);
+
+        DrawRectangleRounded(badgeRect, 0.35f, 8, Fade((Color){11, 20, 26, 255}, 0.92f));
+        DrawRectangleLinesEx(badgeRect, 2.0f, Fade(badgeColor, 0.95f));
+        DrawText(badgeLabel,
+                 (int)(badgeRect.x + badgeRect.width * 0.5f - (float)badgeTextWidth * 0.5f),
+                 (int)(badgeRect.y + 8.0f),
+                 27,
+                 badgeColor);
+    }
+
+    snprintf(lineOne, sizeof(lineOne), "Niveau: %d  |  Temps: %.0fs", match->level, match->elapsedSeconds);
     if (match->snakeCount == 1) {
-        DrawText(TextFormat("Score: %d", match->snakes[0].score), (int)(overlay.x + 32.0f), (int)(overlay.y + 170.0f), 34, Fade((Color){180, 226, 171, 255}, 0.95f));
+        snprintf(lineTwo, sizeof(lineTwo), "Score: %d  |  Badge: %s", match->snakes[0].score, badgeLabel);
     } else {
-        DrawText(TextFormat("%s: %d", match->snakes[0].name, match->snakes[0].score), (int)(overlay.x + 32.0f), (int)(overlay.y + 170.0f), 30, Fade((Color){170, 216, 160, 255}, 0.95f));
-        DrawText(TextFormat("%s: %d", match->snakes[1].name, match->snakes[1].score), (int)(overlay.x + 32.0f), (int)(overlay.y + 208.0f), 30, Fade((Color){230, 188, 141, 255}, 0.95f));
+        snprintf(lineTwo,
+                 sizeof(lineTwo),
+                 "Scores: %s %d  |  %s %d",
+                 match->snakes[0].name,
+                 match->snakes[0].score,
+                 match->snakes[1].name,
+                 match->snakes[1].score);
+    }
+    snprintf(lineThree,
+             sizeof(lineThree),
+             "Fruits: %d (gold %d)  |  Combo max: x%d",
+             match->fruitsEatenTotal,
+             match->goldenFruitsEaten,
+             match->maxComboStreak);
+    snprintf(lineFour,
+             sizeof(lineFour),
+             "Impact toxique: %d  |  Signature: Fatoumata Sall",
+             match->toxicHits);
+
+    FitUiTextWithEllipsis(lineOneDisplay, sizeof(lineOneDisplay), lineOne, 22.0f, maxTextWidth);
+    FitUiTextWithEllipsis(lineTwoDisplay, sizeof(lineTwoDisplay), lineTwo, 22.0f, maxTextWidth);
+    FitUiTextWithEllipsis(lineThreeDisplay, sizeof(lineThreeDisplay), lineThree, 20.0f, maxTextWidth);
+    FitUiTextWithEllipsis(lineFourDisplay, sizeof(lineFourDisplay), lineFour, 19.0f, maxTextWidth);
+
+    DrawUiText(lineOneDisplay,
+             overlay.x + 35.0f,
+             overlay.y + 155.0f,
+             22.0f,
+             Fade((Color){232, 240, 247, 255}, 0.95f));
+    DrawUiText(lineTwoDisplay,
+             overlay.x + 35.0f,
+             overlay.y + 181.0f,
+             22.0f,
+             Fade((Color){196, 232, 189, 255}, 0.96f));
+    DrawUiText(lineThreeDisplay,
+             overlay.x + 35.0f,
+             overlay.y + 206.0f,
+             20.0f,
+             Fade((Color){247, 221, 153, 255}, 0.95f));
+    DrawUiText(lineFourDisplay,
+             overlay.x + 35.0f,
+             overlay.y + 228.0f,
+             19.0f,
+             Fade((Color){176, 216, 255, 255}, 0.95f));
+
+    DrawRectangleRounded(leaderboardRect, 0.12f, 8, Fade((Color){9, 20, 25, 255}, 0.72f));
+    DrawRectangleLinesEx(leaderboardRect, 1.5f, Fade((Color){125, 181, 150, 255}, 0.84f));
+    DrawUiText("Top 5 local", leaderboardRect.x + 16.0f, leaderboardRect.y + 10.0f, 22.0f, Fade((Color){201, 232, 193, 255}, 0.96f));
+
+    for (rankIndex = 0; rankIndex < LEADERBOARD_MAX_ENTRIES; ++rankIndex) {
+        Rectangle rowRect = {
+            leaderboardRect.x + 12.0f,
+            leaderboardRect.y + 42.0f + (float)rankIndex * 26.0f,
+            leaderboardRect.width - 24.0f,
+            24.0f
+        };
+        Color rowColor = (rankIndex % 2 == 0) ? (Color){16, 32, 40, 255} : (Color){13, 26, 33, 255};
+
+        DrawRectangleRounded(rowRect, 0.2f, 6, Fade(rowColor, 0.86f));
+
+        if (rankIndex < gLeaderboardCount) {
+            const LeaderboardEntry *entry = &gLeaderboard[rankIndex];
+
+            snprintf(leaderboardRowLeft, sizeof(leaderboardRowLeft), "%d. %s", rankIndex + 1, entry->name);
+            snprintf(leaderboardRowRight,
+                     sizeof(leaderboardRowRight),
+                     "S:%d  L:%d  Cx%d  %s",
+                     entry->score,
+                     entry->level,
+                     entry->combo,
+                     GetModeShortName(entry->mode));
+        } else {
+            snprintf(leaderboardRowLeft, sizeof(leaderboardRowLeft), "%d. ---", rankIndex + 1);
+            CopyText(leaderboardRowRight, sizeof(leaderboardRowRight), "S:--  L:--  Cx--");
+        }
+
+        FitUiTextWithEllipsis(leaderboardLeftDisplay,
+                              sizeof(leaderboardLeftDisplay),
+                              leaderboardRowLeft,
+                              19.0f,
+                              (int)(leaderboardRect.width * 0.46f));
+        FitUiTextWithEllipsis(leaderboardRightDisplay,
+                              sizeof(leaderboardRightDisplay),
+                              leaderboardRowRight,
+                              18.0f,
+                              (int)(leaderboardRect.width * 0.42f));
+
+        DrawUiText(leaderboardLeftDisplay,
+                 rowRect.x + 12.0f,
+                 rowRect.y + 2.0f,
+                 19.0f,
+                 Fade((Color){228, 236, 243, 255}, 0.95f));
+        DrawUiText(leaderboardRightDisplay,
+                 rowRect.x + rowRect.width - 12.0f - MeasureUiTextWidth(leaderboardRightDisplay, 18.0f),
+                 rowRect.y + 3.0f,
+                 18.0f,
+                 Fade((Color){178, 223, 181, 255}, 0.95f));
+    }
+
+    if (gLeaderboardCount == 0) {
+        DrawUiText("Premier score? Lance une partie pour remplir le classement.",
+                 leaderboardRect.x + leaderboardRect.width / 2.0f - MeasureUiTextWidth("Premier score? Lance une partie pour remplir le classement.", 16.0f) / 2.0f,
+                 leaderboardRect.y + leaderboardRect.height - 24.0f,
+                 16.0f,
+                 Fade((Color){189, 208, 220, 255}, 0.9f));
     }
 
     DrawRectangleRounded(replayButton, 0.18f, 8, Fade((Color){18, 76, 36, 255}, 0.96f));
     DrawRectangleLinesEx(replayButton, 2.0f, Fade((Color){199, 240, 178, 255}, 0.98f));
-    DrawText("R or Enter: Replay",
-             (int)(replayButton.x + replayButton.width / 2.0f - (float)MeasureText("R or Enter: Replay", 27) / 2.0f),
-             (int)(replayButton.y + 14.0f),
-             27,
+    DrawUiText("R or Enter: Replay",
+             replayButton.x + replayButton.width / 2.0f - MeasureUiTextWidth("R or Enter: Replay", actionFont) / 2.0f + 1.0f,
+             replayButton.y + 15.0f,
+             actionFont,
+             Fade(BLACK, 0.70f));
+    DrawUiText("R or Enter: Replay",
+             replayButton.x + replayButton.width / 2.0f - MeasureUiTextWidth("R or Enter: Replay", actionFont) / 2.0f,
+             replayButton.y + 14.0f,
+             actionFont,
              RAYWHITE);
 
     DrawRectangleRounded(menuButton, 0.18f, 8, Fade((Color){45, 57, 76, 255}, 0.96f));
     DrawRectangleLinesEx(menuButton, 2.0f, Fade((Color){198, 221, 247, 255}, 0.98f));
-    DrawText("M or Esc: Menu",
-             (int)(menuButton.x + menuButton.width / 2.0f - (float)MeasureText("M or Esc: Menu", 27) / 2.0f),
-             (int)(menuButton.y + 14.0f),
-             27,
+    DrawUiText("Menu: M / ; / Esc",
+             menuButton.x + menuButton.width / 2.0f - MeasureUiTextWidth("Menu: M / ; / Esc", actionFont) / 2.0f + 1.0f,
+             menuButton.y + 15.0f,
+             actionFont,
+             Fade(BLACK, 0.70f));
+    DrawUiText("Menu: M / ; / Esc",
+             menuButton.x + menuButton.width / 2.0f - MeasureUiTextWidth("Menu: M / ; / Esc", actionFont) / 2.0f,
+             menuButton.y + 14.0f,
+             actionFont,
              RAYWHITE);
 }
 
@@ -2203,6 +3712,7 @@ void GameInit(GameState *game) {
 
     LoadPlayersFromJson(&game->players);
     EnsureDefaultPlayers(&game->players);
+    LoadLeaderboard();
 
     if (game->players.count == 1) {
         game->selectedNameIndex[1] = 0;
@@ -2211,6 +3721,7 @@ void GameInit(GameState *game) {
     }
 
     LoadGameTextures(game);
+    LoadUIFont();
 
     if (game->externalSkinLoaded) {
         SetStatusMessage(game, "External snake avatar texture loaded.", 3.0f);
@@ -2223,6 +3734,8 @@ void GameInit(GameState *game) {
 
 void GameShutdown(GameState *game) {
     SavePlayersToJson(&game->players);
+    SaveLeaderboard();
+    UnloadUIFont();
     UnloadGameTextures(game);
 }
 
@@ -2256,7 +3769,53 @@ void GameUpdate(GameState *game) {
     if (game->screen == SCREEN_PLAYING) {
         MatchState *match = &game->match;
 
+        if (match->introCountdownTimer > 0.0f) {
+            match->introCountdownTimer -= frameTime;
+            if (match->introCountdownTimer <= 0.0f) {
+                match->introCountdownTimer = 0.0f;
+                match->introGoTimer = MATCH_INTRO_GO_SECONDS;
+                SetStatusMessage(game,
+                                 TextFormat("%s  Go!", kStartWords[ClampInt(match->introWordIndex,
+                                                                           0,
+                                                                           (int)(sizeof(kStartWords) / sizeof(kStartWords[0])) - 1)]),
+                                 1.2f);
+            }
+            return;
+        }
+
+        if (match->introGoTimer > 0.0f) {
+            match->introGoTimer -= frameTime;
+            if (match->introGoTimer < 0.0f) {
+                match->introGoTimer = 0.0f;
+            }
+            return;
+        }
+
+        if (match->comboTimer > 0.0f) {
+            match->comboTimer -= frameTime;
+            if (match->comboTimer <= 0.0f) {
+                match->comboTimer = 0.0f;
+                match->comboStreak = 0;
+                match->comboLastBonus = 0;
+            }
+        }
+
         match->food.pulseTime += frameTime;
+        if (match->danger.active) {
+            match->danger.pulseTime += frameTime;
+        }
+        if (match->food.active && match->food.golden) {
+            match->food.lifetime -= frameTime;
+            if (match->food.lifetime <= 0.0f) {
+                match->food.active = false;
+                match->food.golden = false;
+                match->food.lifetime = 0.0f;
+                TrySpawnFood(match);
+                TrySpawnDangerFood(match);
+                SetStatusMessage(game, "Golden food faded away.", 1.2f);
+            }
+        }
+
         if (match->levelBannerTimer > 0.0f) {
             match->levelBannerTimer -= frameTime;
             if (match->levelBannerTimer < 0.0f) {

@@ -47,6 +47,14 @@ typedef enum {
     SCREEN_GAME_OVER
 } ScreenState;
 
+typedef enum {
+    FRUIT_APPLE = 0,
+    FRUIT_ORANGE,
+    FRUIT_GRAPE,
+    FRUIT_KIWI,
+    FRUIT_COUNT
+} FruitType;
+
 typedef struct {
     Cell body[MAX_LENGTH];
     int length;
@@ -62,8 +70,17 @@ typedef struct {
 typedef struct {
     Cell position;
     bool active;
+    FruitType type;
+    bool golden;
     float pulseTime;
+    float lifetime;
 } Food;
+
+typedef struct {
+    Cell position;
+    bool active;
+    float pulseTime;
+} DangerItem;
 
 typedef struct {
     int count;
@@ -80,13 +97,24 @@ typedef struct {
     float tickAccumulator;
     float levelBannerTimer;
     float elapsedSeconds;
+    float comboTimer;
+    float introCountdownTimer;
+    float introGoTimer;
     int winnerIndex;
     bool finished;
+    int comboStreak;
+    int comboLastBonus;
+    int maxComboStreak;
+    int fruitsEatenTotal;
+    int goldenFruitsEaten;
+    int toxicHits;
+    int introWordIndex;
     int snakeCount;
     int obstacleCount;
     Cell obstacles[MAX_OBSTACLES];
     SnakeEntity snakes[2];
     Food food;
+    DangerItem danger;
 } MatchState;
 
 typedef struct {
